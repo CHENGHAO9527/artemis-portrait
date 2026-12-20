@@ -206,7 +206,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private static int lastOrientationReconnectTarget = Configuration.ORIENTATION_UNDEFINED;
     private static final long ORIENTATION_RECONNECT_DEBOUNCE_MS = 500L;
     private static final long ORIENTATION_RECONNECT_COOLDOWN_MS = 4000L;
-    private static final String EXTRA_MANUAL_ORIENTATION = "PortraitManualOrientation";
+    public static final String EXTRA_MANUAL_ORIENTATION = "PortraitManualOrientation";
+    private static final String EXTRA_TARGET_ORIENTATION = "PortraitTargetOrientation";
     private boolean autoEnterPip = false;
     private boolean surfaceCreated = false;
     private boolean attemptedConnection = false;
@@ -449,32 +450,60 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.STRETCH;
             }
 
-            if (prefConfig.autoOrientation) {
-                int manualOrient = getIntent().getIntExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_UNDEFINED);
-                if (manualOrient == Configuration.ORIENTATION_PORTRAIT || manualOrient == Configuration.ORIENTATION_LANDSCAPE) {
-                    manualOrientationOverride = true;
-                    currentOrientation = manualOrient;
-                } else {
-                    currentOrientation = getResources().getConfiguration().orientation;
-                }
+            int manualOrient = getIntent().getIntExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_UNDEFINED);
+            int targetOrient = getIntent().getIntExtra(EXTRA_TARGET_ORIENTATION, Configuration.ORIENTATION_UNDEFINED);
+            if (targetOrient != Configuration.ORIENTATION_UNDEFINED) {
+                getIntent().removeExtra(EXTRA_TARGET_ORIENTATION);
+            }
+
+            if (manualOrient == Configuration.ORIENTATION_PORTRAIT || manualOrient == Configuration.ORIENTATION_LANDSCAPE) {
+                manualOrientationOverride = true;
+                currentOrientation = manualOrient;
+            } else if (targetOrient == Configuration.ORIENTATION_PORTRAIT || targetOrient == Configuration.ORIENTATION_LANDSCAPE) {
+                currentOrientation = targetOrient;
+            } else if (prefConfig.autoOrientation) {
+                currentOrientation = getResources().getConfiguration().orientation;
             } else {
                 currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
             }
 
             boolean portraitMode = currentOrientation == Configuration.ORIENTATION_PORTRAIT;
-            boolean shouldSwapDimensions = portraitMode && prefConfig.autoInvertVideoResolution && (prefConfig.width > prefConfig.height);
+            int longSide = Math.max(prefConfig.width, prefConfig.height);
+            int shortSide = Math.min(prefConfig.width, prefConfig.height);
 
-            displayWidth = shouldSwapDimensions ? prefConfig.height : prefConfig.width;
-            displayHeight = shouldSwapDimensions ? prefConfig.width : prefConfig.height;
+            if (portraitMode) {
+                // Portrait MUST always request shortSide x viewport-adjusted longSide (e.g. 1080 x 2224)
+                int alignedWidth = Math.max(360, ((shortSide + 4) / 8) * 8);
+                int alignedHeight = Math.max(360, ((longSide + 4) / 8) * 8);
+                if (portraitBarUserVisible) {
+                    int[] viewportEst = estimatePortraitViewportSize();
+                    if (viewportEst != null && viewportEst[0] > 0 && viewportEst[1] > 0) {
+                        double viewportHOverW = (double) viewportEst[1] / (double) viewportEst[0];
+                        int adjustedH = (int) Math.round(alignedWidth * viewportHOverW);
+                        adjustedH = Math.min(longSide, Math.max(alignedWidth, adjustedH));
+                        alignedHeight = Math.max(360, ((adjustedH + 4) / 8) * 8);
+                    }
+                }
+                displayWidth = alignedWidth;
+                displayHeight = alignedHeight;
+            } else {
+                // Landscape MUST always request longSide x shortSide (e.g. 2400 x 1080)
+                displayWidth = Math.max(360, ((longSide + 4) / 8) * 8);
+                displayHeight = Math.max(360, ((shortSide + 4) / 8) * 8);
+            }
             shouldInvertDecoderResolution = prefConfig.autoInvertVideoResolution && (displayHeight > displayWidth);
+            LimeLog.info("Resolved stream orientation=" + (portraitMode ? "PORTRAIT" : "LANDSCAPE")
+                    + " pref=" + prefConfig.width + "x" + prefConfig.height
+                    + " -> display=" + displayWidth + "x" + displayHeight);
 
-            // Enter landscape unless we're on a square screen
+            // Apply requested orientation before connecting
             setPreferredOrientationForActivity();
         }
 
 
         if (
-                prefConfig.videoScaleMode == PreferenceConfiguration.ScaleMode.STRETCH ||
+                prefConfig.fullScreen ||
+                        prefConfig.videoScaleMode == PreferenceConfiguration.ScaleMode.STRETCH ||
                         shouldIgnoreInsetsForResolution(displayWidth, displayHeight)
         ) {
             // Allow the activity to layout under notches if the fill-screen option
@@ -4238,19 +4267,62 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
     }
 
-    public void rotateScreen() {
-        manualOrientationOverride = true;
-        if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-            currentOrientation = Configuration.ORIENTATION_PORTRAIT;
-            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_PORTRAIT);
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);
-        } else {
-            currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
-            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_LANDSCAPE);
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
+    public boolean isCurrentOrientationLandscape() {
+        return currentOrientation == Configuration.ORIENTATION_LANDSCAPE || !isPortraitViewport();
+    }
+
+    private void hideSoftKeyboardImmediate() {
+        InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (inputManager != null) {
+            View tokenView = streamContainer != null ? streamContainer : getWindow().getDecorView();
+            if (tokenView != null) {
+                inputManager.hideSoftInputFromWindow(tokenView.getWindowToken(), 0);
+            }
         }
+    }
+
+    public void switchToLandscapeMode() {
+        hideSoftKeyboardImmediate();
+        cancelPendingOrientationReconnect();
+        manualOrientationOverride = true;
+        currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
+        getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_LANDSCAPE);
+        getIntent().putExtra(EXTRA_TARGET_ORIENTATION, Configuration.ORIENTATION_LANDSCAPE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
+        if (portraitOfficeBar != null) {
+            portraitOfficeBar.setVisibility(View.GONE);
+        }
+        hideSystemUi(0);
+
+        if (everConnected && !restartingForOrientation && !userInitiatedDisconnect
+                && !connectionFailedOrTerminated && isStreamOrientationMismatched(Configuration.ORIENTATION_LANDSCAPE)) {
+            triggerOrientationReconnect(Configuration.ORIENTATION_LANDSCAPE);
+        }
+    }
+
+    public void switchToPortraitMode() {
+        hideSoftKeyboardImmediate();
+        cancelPendingOrientationReconnect();
+        manualOrientationOverride = true;
+        portraitBarUserVisible = true;
+        currentOrientation = Configuration.ORIENTATION_PORTRAIT;
+        getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_PORTRAIT);
+        getIntent().putExtra(EXTRA_TARGET_ORIENTATION, Configuration.ORIENTATION_PORTRAIT);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);
         updatePortraitOfficeBarVisibility();
-        scheduleOrientationResolutionSyncIfNeeded(currentOrientation);
+
+        if (everConnected && !restartingForOrientation && !userInitiatedDisconnect
+                && !connectionFailedOrTerminated && isStreamOrientationMismatched(Configuration.ORIENTATION_PORTRAIT)) {
+            triggerOrientationReconnect(Configuration.ORIENTATION_PORTRAIT);
+        }
+    }
+
+    public void rotateScreen() {
+        if (isCurrentOrientationLandscape()) {
+            switchToPortraitMode();
+        } else {
+            switchToLandscapeMode();
+        }
     }
 
     /**
@@ -4584,6 +4656,42 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         return Math.round(dp * getResources().getDisplayMetrics().density);
     }
 
+    private int[] estimatePortraitViewportSize() {
+        try {
+            int fullW = 0;
+            int fullH = 0;
+            int navBottom = 0;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.view.WindowMetrics wm = getWindowManager().getCurrentWindowMetrics();
+                Rect bounds = wm.getBounds();
+                fullW = Math.min(bounds.width(), bounds.height());
+                fullH = Math.max(bounds.width(), bounds.height());
+                WindowInsets wi = wm.getWindowInsets();
+                if (wi != null) {
+                    navBottom = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+                }
+            } else {
+                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                fullW = Math.min(dm.widthPixels, dm.heightPixels);
+                fullH = Math.max(dm.widthPixels, dm.heightPixels);
+                int resId = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+                if (resId > 0) {
+                    navBottom = getResources().getDimensionPixelSize(resId);
+                }
+            }
+
+            // 1dp top divider + 42dp portraitOfficeBarButtons + bottom system navigation safe area
+            int barPx = dpToPx(43) + Math.max(0, navBottom);
+            int availH = fullH - barPx;
+            if (fullW > 0 && availH > 0) {
+                return new int[] { fullW, availH };
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private boolean isPortraitViewport() {
         View ref = gameRootLayout != null ? gameRootLayout : getWindow().getDecorView();
         if (ref != null && ref.getWidth() > 0 && ref.getHeight() > 0) {
@@ -4599,7 +4707,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         View btnKeyboard = findViewById(R.id.btnPortraitKeyboard);
         View btnDesktop = findViewById(R.id.btnPortraitDesktop);
         View btnTaskView = findViewById(R.id.btnPortraitTaskView);
-        View btnMenu = findViewById(R.id.btnPortraitMenu);
+        View btnLandscape = findViewById(R.id.btnPortraitLandscape);
 
         if (btnKeyboard != null) {
             btnKeyboard.setOnClickListener(v -> toggleKeyboard());
@@ -4616,8 +4724,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     KeyboardTranslator.VK_TAB
             }));
         }
-        if (btnMenu != null) {
-            btnMenu.setOnClickListener(v -> showGameMenu(null));
+        if (btnLandscape != null) {
+            btnLandscape.setOnClickListener(v -> switchToLandscapeMode());
         }
 
         updatePortraitOfficeBarVisibility();
@@ -4814,7 +4922,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private void scheduleOrientationResolutionSyncIfNeeded(int targetOrientation) {
         cancelPendingOrientationReconnect();
 
-        if (prefConfig == null || !prefConfig.autoOrientation || !prefConfig.autoInvertVideoResolution) {
+        if (prefConfig == null || (!prefConfig.autoOrientation && !manualOrientationOverride)) {
             return;
         }
         if (onExternelDisplay || restartingForOrientation || userInitiatedDisconnect
@@ -4865,8 +4973,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 : R.string.portrait_switching_to_portrait;
         Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show();
 
-        // Keep manual orientation override only if user explicitly chose Rotate Screen from menu
-        if (!manualOrientationOverride) {
+        // Pass exact target orientation into recreated Game before conn.start() runs
+        getIntent().putExtra(EXTRA_TARGET_ORIENTATION, targetOrientation);
+        if (manualOrientationOverride) {
+            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, targetOrientation);
+        } else {
             getIntent().removeExtra(EXTRA_MANUAL_ORIENTATION);
         }
 

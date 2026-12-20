@@ -173,7 +173,21 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
                 measuredHeight = (int)(widthSize / desiredAspectRatio);
             }
         } else {
-            if (widthSize > heightSize * desiredAspectRatio) {
+            // If stream aspect matches viewport within 1.5% (e.g. multiple-of-8 encoder rounding
+            // after subtracting portraitOfficeBar), snap edge-to-edge to eliminate thin side bars.
+            if (widthSize > 0 && heightSize > 0) {
+                double viewportRatio = (double) widthSize / (double) heightSize;
+                if (Math.abs(viewportRatio - desiredAspectRatio) / desiredAspectRatio <= 0.015) {
+                    measuredWidth = widthSize;
+                    measuredHeight = heightSize;
+                } else if (widthSize > heightSize * desiredAspectRatio) {
+                    measuredHeight = heightSize;
+                    measuredWidth = (int)(measuredHeight * desiredAspectRatio);
+                } else {
+                    measuredWidth = widthSize;
+                    measuredHeight = (int)(measuredWidth / desiredAspectRatio);
+                }
+            } else if (widthSize > heightSize * desiredAspectRatio) {
                 measuredHeight = heightSize;
                 measuredWidth = (int)(measuredHeight * desiredAspectRatio);
             } else {

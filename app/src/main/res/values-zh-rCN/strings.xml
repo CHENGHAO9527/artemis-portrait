@@ -367,10 +367,13 @@
     <string name="portrait_bar_desktop">桌面</string>
     <string name="portrait_bar_task_view">多任务</string>
     <string name="portrait_bar_menu">菜单</string>
+    <string name="portrait_bar_landscape">横屏</string>
+    <string name="game_menu_switch_to_portrait">切回竖屏（带底栏）</string>
+    <string name="game_menu_switch_to_landscape">切换全屏横屏</string>
     <string name="portrait_bar_only_in_portrait">竖屏底栏仅在竖屏模式下显示</string>
     <string name="portrait_auto_reconnecting">正在自动恢复串流...</string>
-    <string name="portrait_switching_to_landscape">正在切换横屏分辨率...</string>
-    <string name="portrait_switching_to_portrait">正在切换竖屏分辨率...</string>
+    <string name="portrait_switching_to_landscape">正在切换全屏横屏...</string>
+    <string name="portrait_switching_to_portrait">正在切回竖屏模式...</string>
     <string name="game_menu_toggle_keyboard_model">(显示/隐藏)特殊按键</string>
     <string name="game_menu_toggle_virtual_model">(显示/隐藏)虚拟手柄</string>
     <string name="game_menu_toggle_virtual_keyboard_model">(显示/隐藏)虚拟全键盘</string>

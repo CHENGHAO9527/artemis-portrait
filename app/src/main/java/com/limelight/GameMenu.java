@@ -288,6 +288,16 @@ public class GameMenu implements Game.GameMenuCallbacks {
     public void showMenu(GameInputDevice device) {
         List<MenuOption> options = new ArrayList<>();
 
+        if (dialogScreenContext == game) {
+            if (game.isCurrentOrientationLandscape()) {
+                options.add(new MenuOption(getString(R.string.game_menu_switch_to_portrait),
+                        game::switchToPortraitMode));
+            } else {
+                options.add(new MenuOption(getString(R.string.game_menu_switch_to_landscape),
+                        game::switchToLandscapeMode));
+            }
+        }
+
         options.add(new MenuOption(getString(R.string.game_menu_disconnect), game::disconnect));
 
         options.add(new MenuOption(getString(R.string.game_menu_quit_session), game::quit));
@@ -321,8 +331,6 @@ public class GameMenu implements Game.GameMenuCallbacks {
                 game::toggleZoomMode));
 
         if (dialogScreenContext == game) {
-            options.add(new MenuOption(getString(R.string.game_menu_rotate_screen), true,
-                    game::rotateScreen));
             options.add(new MenuOption(getString(R.string.game_menu_toggle_portrait_bar), true,
                     game::togglePortraitOfficeBar));
         }

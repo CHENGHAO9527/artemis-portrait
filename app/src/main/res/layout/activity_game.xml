@@ -204,12 +204,12 @@
                 android:background="#2A2A2E" />
 
             <TextView
-                android:id="@+id/btnPortraitMenu"
+                android:id="@+id/btnPortraitLandscape"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:gravity="center"
-                android:text="@string/portrait_bar_menu"
+                android:text="@string/portrait_bar_landscape"
                 android:textColor="#F2F2F7"
                 android:textSize="13sp"
                 android:textStyle="bold"

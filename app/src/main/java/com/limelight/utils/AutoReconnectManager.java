@@ -40,6 +40,7 @@ public final class AutoReconnectManager {
     private static final String KEY_SERVER_COMMANDS = "server_commands";
     private static final String KEY_SERVER_CERT_B64 = "server_cert_b64";
     private static final String KEY_DISPLAY_ID = "display_id";
+    private static final String KEY_MANUAL_ORIENTATION = "manual_orientation";
 
     public static final String EXTRA_AUTO_RECONNECT = "PortraitAutoReconnect";
 
@@ -77,6 +78,13 @@ public final class AutoReconnectManager {
         editor.putString(KEY_PC_NAME, sourceIntent.getStringExtra(Game.EXTRA_PC_NAME));
         editor.putBoolean(KEY_VDISPLAY, sourceIntent.getBooleanExtra(Game.EXTRA_VDISPLAY, false));
         editor.putInt(KEY_DISPLAY_ID, sourceIntent.getIntExtra(Game.EXTRA_DISPLAY_ID, Display.DEFAULT_DISPLAY));
+        int manualOrient = sourceIntent.getIntExtra(Game.EXTRA_MANUAL_ORIENTATION, android.content.res.Configuration.ORIENTATION_UNDEFINED);
+        if (manualOrient == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                || manualOrient == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            editor.putInt(KEY_MANUAL_ORIENTATION, manualOrient);
+        } else {
+            editor.remove(KEY_MANUAL_ORIENTATION);
+        }
 
         ArrayList<String> serverCommands = sourceIntent.getStringArrayListExtra(Game.EXTRA_SERVER_COMMANDS);
         if (serverCommands != null) {
@@ -153,6 +161,11 @@ public final class AutoReconnectManager {
         intent.putExtra(Game.EXTRA_PC_NAME, sp.getString(KEY_PC_NAME, null));
         intent.putExtra(Game.EXTRA_VDISPLAY, sp.getBoolean(KEY_VDISPLAY, false));
         intent.putExtra(Game.EXTRA_DISPLAY_ID, sp.getInt(KEY_DISPLAY_ID, Display.DEFAULT_DISPLAY));
+        int manualOrient = sp.getInt(KEY_MANUAL_ORIENTATION, android.content.res.Configuration.ORIENTATION_UNDEFINED);
+        if (manualOrient == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                || manualOrient == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            intent.putExtra(Game.EXTRA_MANUAL_ORIENTATION, manualOrient);
+        }
         intent.putExtra(EXTRA_AUTO_RECONNECT, true);
 
         String serverCommandsJson = sp.getString(KEY_SERVER_COMMANDS, null);
