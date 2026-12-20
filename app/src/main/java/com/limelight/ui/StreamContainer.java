@@ -52,6 +52,7 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
 
     private double desiredAspectRatio;
     private boolean fillDisplay = false;
+    private boolean imeAvoidanceFit = false;
 
     private boolean isSurfaceReady = false;
 
@@ -110,6 +111,13 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
         requestLayout();
     }
 
+    public void setImeAvoidanceFit(boolean imeAvoidanceFit) {
+        if (this.imeAvoidanceFit != imeAvoidanceFit) {
+            this.imeAvoidanceFit = imeAvoidanceFit;
+            requestLayout();
+        }
+    }
+
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         if (renderMode != StreamMode.MODE_2D) {
@@ -125,7 +133,7 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
         int heightSize = MeasureSpec.getSize(heightMeasureSpec);
         int measuredHeight, measuredWidth;
 
-        if (fillDisplay) {
+        if (fillDisplay && !imeAvoidanceFit) {
             if (widthSize < heightSize * desiredAspectRatio) {
                 measuredHeight = heightSize;
                 measuredWidth = (int)(heightSize * desiredAspectRatio);

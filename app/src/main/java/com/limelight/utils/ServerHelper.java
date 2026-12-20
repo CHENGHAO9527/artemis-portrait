@@ -150,6 +150,8 @@ public class ServerHelper {
             return;
         }
 
+        AutoReconnectManager.clear(parent);
+
         Intent intent = createStartIntent(parent, app, computer, managerBinder, withVDisplay);
         parent.startActivity(intent);
     }

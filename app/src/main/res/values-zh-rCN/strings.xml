@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_label">Artemis 竖屏版</string>
+
     <!-- Shortcut strings -->
     <string name="scut_deleted_pc"> 电脑已删除 </string>
     <string name="scut_not_paired"> 电脑未配对 </string>
@@ -351,7 +353,7 @@
     <string name="error_code_prefix">错误代码:</string>
     <string name="title_seekbar_vibrate_fallback_strength">调整模拟震动强度</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">％</string>
-    <string name="keyboard_service_label"> Artemis 物理键盘</string>
+    <string name="keyboard_service_label">Artemis 竖屏版 物理键盘</string>
     <string name="accessibility_description_text">此功能仅用于外接实体键盘时，某些系统存在特定的键盘快捷键，此情况会影响串流过程中，无法将相关按键指令传输给目标PC。            Artemis 不会观察您输入的文本，也不会收集您的密码、信用卡号或任何其他信息。</string>
     <string name="game_menu_toggle_keyboard">弹出软键盘</string>
     <string name="game_menu_toggle_hud">(显示/隐藏)性能信息</string>
@@ -360,6 +362,13 @@
     <string name="game_menu_enable_zoom_mode">启用平移/缩放</string>
     <string name="game_menu_disable_zoom_mode">禁用平移/缩放</string>
     <string name="game_menu_rotate_screen">旋转屏幕</string>
+    <string name="game_menu_toggle_portrait_bar">(显示/隐藏)竖屏底栏</string>
+    <string name="portrait_bar_keyboard">键盘</string>
+    <string name="portrait_bar_desktop">桌面</string>
+    <string name="portrait_bar_task_view">多任务</string>
+    <string name="portrait_bar_menu">菜单</string>
+    <string name="portrait_bar_only_in_portrait">竖屏底栏仅在竖屏模式下显示</string>
+    <string name="portrait_auto_reconnecting">正在自动恢复串流...</string>
     <string name="game_menu_toggle_keyboard_model">(显示/隐藏)特殊按键</string>
     <string name="game_menu_toggle_virtual_model">(显示/隐藏)虚拟手柄</string>
     <string name="game_menu_toggle_virtual_keyboard_model">(显示/隐藏)虚拟全键盘</string>

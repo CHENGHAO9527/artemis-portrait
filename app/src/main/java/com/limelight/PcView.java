@@ -24,6 +24,7 @@ import com.limelight.preferences.StreamSettings;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.ui.AdapterFragment;
 import com.limelight.ui.AdapterFragmentCallbacks;
+import com.limelight.utils.AutoReconnectManager;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.HelpLauncher;
 import com.limelight.utils.ServerHelper;
@@ -42,7 +43,9 @@ import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -76,6 +79,20 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private ShortcutHelper shortcutHelper;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
     private boolean freezeUpdates, runningPolling, inForeground, completeOnCreateCalled;
+    private final Handler autoReconnectHandler = new Handler(Looper.getMainLooper());
+    private final Runnable autoReconnectRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!inForeground || isFinishing() || isDestroyed() || pendingPairingAddress != null) {
+                return;
+            }
+            Intent reconnectIntent = AutoReconnectManager.consumeReconnectIntent(PcView.this);
+            if (reconnectIntent != null) {
+                Toast.makeText(PcView.this, R.string.portrait_auto_reconnecting, Toast.LENGTH_SHORT).show();
+                startActivity(reconnectIntent);
+            }
+        }
+    };
     private ComputerDetails.AddressTuple pendingPairingAddress;
     private String pendingPairingPin, pendingPairingPassphrase;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
@@ -378,6 +395,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
 
         inForeground = true;
         startComputerUpdates();
+
+        autoReconnectHandler.removeCallbacks(autoReconnectRunnable);
+        if (pendingPairingAddress == null && AutoReconnectManager.hasPendingReconnect(this)) {
+            autoReconnectHandler.postDelayed(autoReconnectRunnable, 150);
+        }
     }
 
     @Override
@@ -385,6 +407,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         super.onPause();
 
         inForeground = false;
+        autoReconnectHandler.removeCallbacks(autoReconnectRunnable);
         stopComputerUpdates(false);
     }
 

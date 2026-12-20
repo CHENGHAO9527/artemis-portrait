@@ -323,6 +323,8 @@ public class GameMenu implements Game.GameMenuCallbacks {
         if (dialogScreenContext == game) {
             options.add(new MenuOption(getString(R.string.game_menu_rotate_screen), true,
                     game::rotateScreen));
+            options.add(new MenuOption(getString(R.string.game_menu_toggle_portrait_bar), true,
+                    game::togglePortraitOfficeBar));
         }
 
         options.add(new MenuOption(getString(R.string.game_menu_advanced), true,

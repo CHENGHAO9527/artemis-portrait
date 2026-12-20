@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_label">Artemis 竖屏版</string>
+
     <!-- Shortcut strings -->
     <string name="scut_deleted_pc">PC deleted</string>
     <string name="scut_not_paired">PC not paired</string>
@@ -362,7 +364,7 @@
     <string name="pacing_smoothness">Prefer smoothest video (may significantly increase latency)</string>
 
 
-    <string name="keyboard_service_label">Artemis Physical keyboard</string>
+    <string name="keyboard_service_label">Artemis 竖屏版 Physical keyboard</string>
     <string name="accessibility_description_text">Only used when physical keyboard shortcut were intercepted by system. In some systems, several keyboard shortcut are defind and used by the Android system, causing them not being able to be passed through to the host PC. Artemis will not look through your input, nor collecting your password, credit card number or any other private information.</string>
 
 
@@ -375,6 +377,13 @@
     <string name="game_menu_enable_zoom_mode">Enable Pan/Zoom</string>
     <string name="game_menu_disable_zoom_mode">Disable Pan/Zoom</string>
     <string name="game_menu_rotate_screen">Rotate Screen</string>
+    <string name="game_menu_toggle_portrait_bar">(Show/Hide) Portrait Bar</string>
+    <string name="portrait_bar_keyboard">Keyboard</string>
+    <string name="portrait_bar_desktop">Desktop</string>
+    <string name="portrait_bar_task_view">Tasks</string>
+    <string name="portrait_bar_menu">Menu</string>
+    <string name="portrait_bar_only_in_portrait">Portrait bar is only shown in portrait mode</string>
+    <string name="portrait_auto_reconnecting">Auto reconnecting stream…</string>
     <string name="game_menu_toggle_keyboard_model">Toggle Special keys</string>s
     <string name="game_menu_toggle_virtual_model">Toggle On-screen controller</string>
     <string name="game_menu_toggle_virtual_keyboard_model">Toggle On-screen full keyboard</string>

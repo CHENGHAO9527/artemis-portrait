@@ -43,6 +43,7 @@ import com.limelight.profiles.ProfilesManager;
 import com.limelight.ui.ExternalControllerView;
 import com.limelight.ui.GameGestures;
 import com.limelight.ui.StreamContainer;
+import com.limelight.utils.AutoReconnectManager;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.ExternalDisplayControlActivity;
 import com.limelight.utils.MouseModeOption;
@@ -99,9 +100,12 @@ import android.view.View.OnSystemUiVisibilityChangeListener;
 import android.view.View.OnTouchListener;
 import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -109,6 +113,9 @@ import android.widget.ImageButton;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.preference.PreferenceManager;
 
 import android.os.Looper;
@@ -188,6 +195,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
     public boolean connected = false;
+    private boolean everConnected = false;
+    private boolean userInitiatedDisconnect = false;
+    private boolean connectionFailedOrTerminated = false;
     private boolean autoEnterPip = false;
     private boolean surfaceCreated = false;
     private boolean attemptedConnection = false;
@@ -207,6 +217,16 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private boolean waitingForAllModifiersUp = false;
     private int specialKeyCode = KeyEvent.KEYCODE_UNKNOWN;
     private StreamContainer streamContainer;
+    private LinearLayout gameRootLayout;
+    private FrameLayout streamViewport;
+    private View portraitOfficeBar;
+    private View portraitOfficeBarNavSpacer;
+    private boolean portraitBarUserVisible = true;
+    private int currentImeBottom = 0;
+    private int currentNavBarBottomInset = 0;
+    private int lastInsetsImeBottom = 0;
+    private int lastAppliedRootBottomPadding = 0;
+    private ViewTreeObserver.OnGlobalLayoutListener imeGlobalLayoutListener;
     private long synthTouchDownTime = 0;
 
     private boolean pendingDrag = false;
@@ -456,6 +476,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         cursorVisible = prefConfig.enableMouseLocalCursor;
 
         // Listen for non-touch events on the game surface
+        gameRootLayout = findViewById(R.id.gameRootLayout);
+        streamViewport = findViewById(R.id.streamViewport);
+        portraitOfficeBar = findViewById(R.id.portraitOfficeBar);
+        portraitOfficeBarNavSpacer = findViewById(R.id.portraitOfficeBarNavSpacer);
+
         streamContainer = findViewById(R.id.streamContainer);
         streamContainer.init(this, prefConfig);
         streamContainer.setOnGenericMotionListener(this);
@@ -464,6 +489,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         streamContainer.setCommitTextEnabled(prefConfig.enableCommitText);
 
         rootView = streamContainer.getParent();
+
+        initPortraitOfficeBar();
+        setupImeAndInsetsAvoidance();
 
         //串流画面 顶部居中显示
         if(prefConfig.alignDisplayTopCenter){
@@ -485,6 +513,21 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 streamContainer,
                 prefConfig
         );
+
+        streamContainer.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int newW = right - left;
+            int newH = bottom - top;
+            int oldW = oldRight - oldLeft;
+            int oldH = oldBottom - oldTop;
+            if ((newW != oldW || newH != oldH) && newW > 0 && newH > 0) {
+                if (panZoomHandler != null) {
+                    panZoomHandler.handleSurfaceChange();
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode()) {
+                    updatePipAutoEnter();
+                }
+            }
+        });
 
         // Restore previous zoom & pan if enabled and saved
         if (prefConfig.rememberZoomPan) {
@@ -589,6 +632,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
 
         if (appId == StreamConfiguration.INVALID_APP_ID) {
+            connectionFailedOrTerminated = true;
+            AutoReconnectManager.clear(this);
             finish();
             return;
         }
@@ -850,6 +895,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
 
         if (!decoderRenderer.isAvcSupported()) {
+            connectionFailedOrTerminated = true;
+            AutoReconnectManager.clear(this);
             if (spinner != null) {
                 spinner.dismiss();
                 spinner = null;
@@ -967,12 +1014,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                             if (newX < 0) newX = 0;
                             if (newY < 0) newY = 0;
 
-                            int maxOffsetX = getWindow().getDecorView().getWidth() - view.getWidth();
+                            int maxOffsetX = (streamViewport != null ? streamViewport.getWidth() : getWindow().getDecorView().getWidth()) - view.getWidth();
                             if (newX > maxOffsetX) {
                                 newX = maxOffsetX;
                             }
 
-                            int maxOffsetY = getWindow().getDecorView().getHeight() - view.getHeight();
+                            int maxOffsetY = (streamViewport != null ? streamViewport.getHeight() : getWindow().getDecorView().getHeight()) - view.getHeight();
                             if (newY > maxOffsetY) {
                                 newY = maxOffsetY;
                             }
@@ -1018,6 +1065,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             @Override
             public void onDisplayRemoved(int displayId) {
                 if (getSecondaryDisplay(getBaseContext()) == null) {
+                    markUserInitiatedDisconnect();
                     handleDisplayRemoved();
                     finish();
                 }
@@ -1061,12 +1109,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                         if (newX < 0) newX = 0;
                         if (newY < 0) newY = 0;
 
-                        int maxOffsetX = getWindow().getDecorView().getWidth() - view.getWidth();
+                        int maxOffsetX = (streamViewport != null ? streamViewport.getWidth() : getWindow().getDecorView().getWidth()) - view.getWidth();
                         if (newX > maxOffsetX) {
                             newX = maxOffsetX;
                         }
 
-                        int maxOffsetY = getWindow().getDecorView().getHeight() - view.getHeight();
+                        int maxOffsetY = (streamViewport != null ? streamViewport.getHeight() : getWindow().getDecorView().getHeight()) - view.getHeight();
                         if (newY > maxOffsetY) {
                             newY = maxOffsetY;
                         }
@@ -1204,6 +1252,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             keyBoardLayoutController.refreshLayout();
         }
 
+        updatePortraitOfficeBarVisibility();
+        refreshImeAvoidanceFromCurrentState();
+
         // Hide on-screen overlays in PiP mode
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (isInPictureInPictureMode()) {
@@ -1281,6 +1332,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 // Update GameManager state to indicate we're out of PiP (gaming, non-interruptible)
                 UiHelper.notifyStreamExitingPiP(this);
             }
+            updatePortraitOfficeBarVisibility();
+            refreshImeAvoidanceFromCurrentState();
         }
     }
 
@@ -1738,6 +1791,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
 
         // Destroy the capture provider
+        if (gameRootLayout != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(gameRootLayout, null);
+        }
+        View decorView = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decorView != null && imeGlobalLayoutListener != null) {
+            decorView.getViewTreeObserver().removeOnGlobalLayoutListener(imeGlobalLayoutListener);
+            imeGlobalLayoutListener = null;
+        }
         inputCaptureProvider.destroy();
         streamContainer.onDestroy();
     }
@@ -1773,6 +1834,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         if(keyBoardLayoutController!=null){
             keyBoardLayoutController.hide();
+        }
+
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+        if (everConnected && !userInitiatedDisconnect && !connectionFailedOrTerminated
+                && !inPip && !isChangingConfigurations() && !onExternelDisplay) {
+            AutoReconnectManager.saveSession(this, getIntent());
+        } else {
+            AutoReconnectManager.clear(this);
         }
 
         if (conn != null) {
@@ -1956,6 +2025,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
                     // Quit
                     case KeyEvent.KEYCODE_Q:
+                        markUserInitiatedDisconnect();
                         finish();
                         break;
 
@@ -2223,6 +2293,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     public void sendKeys(short[] keys) {
+        if (conn == null || keys == null || keys.length == 0) {
+            return;
+        }
         final byte[] modifier = {(byte) 0};
 
         for (short key : keys) {
@@ -2233,7 +2306,10 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             modifier[0] |= getModifier(key);
         }
 
-        new Handler().postDelayed((() -> {
+        new Handler(Looper.getMainLooper()).postDelayed((() -> {
+            if (conn == null) {
+                return;
+            }
             for (int pos = keys.length - 1; pos >= 0; pos--) {
                 short key = keys[pos];
 
@@ -2419,8 +2495,24 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             ExternalDisplayControlActivity.toggleKeyboard();
         } else {
             LimeLog.info("Toggling keyboard overlay");
+            if (streamContainer != null) {
+                streamContainer.requestFocus();
+            }
             InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            inputManager.toggleSoftInput(0, 0);
+            if (inputManager != null) {
+                if (currentImeBottom > 0) {
+                    View tokenView = streamContainer != null ? streamContainer : getWindow().getDecorView();
+                    if (!inputManager.hideSoftInputFromWindow(tokenView.getWindowToken(), 0)) {
+                        inputManager.toggleSoftInput(0, 0);
+                    }
+                } else {
+                    boolean shown = streamContainer != null &&
+                            inputManager.showSoftInput(streamContainer, InputMethodManager.SHOW_FORCED);
+                    if (!shown) {
+                        inputManager.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+                    }
+                }
+            }
         }
     }
 
@@ -2532,14 +2624,20 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             normalizedY = normalized[1];
         }
 
+        int streamWidth = streamContainer.getWidth();
+        int streamHeight = streamContainer.getHeight();
+        if (streamWidth <= 0 || streamHeight <= 0) {
+            return new float[] { 0.0f, 0.0f };
+        }
+
         normalizedX = Math.max(normalizedX, 0.0f);
         normalizedY = Math.max(normalizedY, 0.0f);
 
-        normalizedX = Math.min(normalizedX, streamContainer.getWidth());
-        normalizedY = Math.min(normalizedY, streamContainer.getHeight());
+        normalizedX = Math.min(normalizedX, streamWidth);
+        normalizedY = Math.min(normalizedY, streamHeight);
 
-        normalizedX /= streamContainer.getWidth();
-        normalizedY /= streamContainer.getHeight();
+        normalizedX /= streamWidth;
+        normalizedY /= streamHeight;
 
         return new float[] { normalizedX, normalizedY };
     }
@@ -2548,8 +2646,18 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         float scaleX = streamView.getScaleX();
         float scaleY = streamView.getScaleY();
 
-        float normalizedX = (rawX - streamView.getX()) / scaleX;
-        float normalizedY = (rawY - streamView.getY()) / scaleY;
+        float normalizedX = (rawX - streamView.getX()) / (scaleX == 0f ? 1f : scaleX);
+        float normalizedY = (rawY - streamView.getY()) / (scaleY == 0f ? 1f : scaleY);
+
+        if (streamView == streamContainer && streamContainer != null) {
+            SurfaceView sv = streamContainer.getSurfaceView();
+            if (sv != null) {
+                float svScaleX = sv.getScaleX();
+                float svScaleY = sv.getScaleY();
+                normalizedX = (normalizedX - sv.getX()) / (svScaleX == 0f ? 1f : svScaleX);
+                normalizedY = (normalizedY - sv.getY()) / (svScaleY == 0f ? 1f : svScaleY);
+            }
+        }
 
         return new float[] { normalizedX, normalizedY };
     }
@@ -2638,11 +2746,17 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // the orientation), so rotate the orientation angle by 90 degrees.
         float[] contactAreaMinorCartesian = polarToCartesian(contactAreaMinor, (float)(orientation + (Math.PI / 2)));
 
+        int streamWidth = streamContainer.getWidth();
+        int streamHeight = streamContainer.getHeight();
+        if (streamWidth <= 0 || streamHeight <= 0) {
+            return new float[] { 0.0f, 0.0f };
+        }
+
         // Normalize the contact area to the stream view size
-        contactAreaMajorCartesian[0] = Math.min(Math.abs(contactAreaMajorCartesian[0]), streamContainer.getWidth()) / streamContainer.getWidth();
-        contactAreaMinorCartesian[0] = Math.min(Math.abs(contactAreaMinorCartesian[0]), streamContainer.getWidth()) / streamContainer.getWidth();
-        contactAreaMajorCartesian[1] = Math.min(Math.abs(contactAreaMajorCartesian[1]), streamContainer.getHeight()) / streamContainer.getHeight();
-        contactAreaMinorCartesian[1] = Math.min(Math.abs(contactAreaMinorCartesian[1]), streamContainer.getHeight()) / streamContainer.getHeight();
+        contactAreaMajorCartesian[0] = Math.min(Math.abs(contactAreaMajorCartesian[0]), streamWidth) / streamWidth;
+        contactAreaMinorCartesian[0] = Math.min(Math.abs(contactAreaMinorCartesian[0]), streamWidth) / streamWidth;
+        contactAreaMajorCartesian[1] = Math.min(Math.abs(contactAreaMajorCartesian[1]), streamHeight) / streamHeight;
+        contactAreaMinorCartesian[1] = Math.min(Math.abs(contactAreaMinorCartesian[1]), streamHeight) / streamHeight;
 
         // Convert the normalized values back into polar coordinates
         return new float[] { cartesianToR(contactAreaMajorCartesian), cartesianToR(contactAreaMinorCartesian) };
@@ -3374,10 +3488,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             eventX = event.getX(0);
             eventY = event.getY(0);
         } else {
-            // For the containing background view, we must subtract the origin
-            // of the StreamView to get video-relative coordinates.
-            eventX = event.getX(0) - streamContainer.getX();
-            eventY = event.getY(0) - streamContainer.getY();
+            // For the containing background view, convert into video-relative coordinates
+            // accounting for StreamContainer offset and PanZoomHandler SurfaceView transform.
+            float[] normalized = getNormalizedCoordinates(streamContainer, event.getX(0), event.getY(0));
+            eventX = normalized[0];
+            eventY = normalized[1];
         }
 
         if (event.getPointerCount() == 1 && event.getActionIndex() == 0 &&
@@ -3411,10 +3526,15 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // Normalize these to the view size. We can't just drop them because we won't always get an event
         // right at the boundary of the view, so dropping them would result in our cursor never really
         // reaching the sides of the screen.
-        eventX = Math.min(Math.max(eventX, 0), streamContainer.getWidth());
-        eventY = Math.min(Math.max(eventY, 0), streamContainer.getHeight());
+        int streamWidth = streamContainer.getWidth();
+        int streamHeight = streamContainer.getHeight();
+        if (streamWidth <= 0 || streamHeight <= 0) {
+            return;
+        }
+        eventX = Math.min(Math.max(eventX, 0), streamWidth);
+        eventY = Math.min(Math.max(eventY, 0), streamHeight);
 
-        conn.sendMousePosition((short)eventX, (short)eventY, (short) streamContainer.getWidth(), (short) streamContainer.getHeight());
+        conn.sendMousePosition((short)eventX, (short)eventY, (short) streamWidth, (short) streamHeight);
     }
 
     @Override
@@ -3440,6 +3560,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                connectionFailedOrTerminated = true;
+                AutoReconnectManager.clear(Game.this);
+
                 if (spinner != null) {
                     spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
                 }
@@ -3497,6 +3620,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                connectionFailedOrTerminated = true;
+                AutoReconnectManager.clear(Game.this);
+
                 if (spinner != null) {
                     spinner.dismiss();
                     spinner = null;
@@ -3569,6 +3695,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                connectionFailedOrTerminated = true;
+                AutoReconnectManager.clear(Game.this);
+
                 // Let the display go to sleep now
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -3678,12 +3807,16 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                connectionFailedOrTerminated = true;
+                AutoReconnectManager.clear(Game.this);
+
                 if (spinner != null) {
                     spinner.dismiss();
                     spinner = null;
                 }
 
                 connected = true;
+                everConnected = true;
                 connecting = false;
                 updatePipAutoEnter();
 
@@ -3928,8 +4061,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public void onSystemUiVisibilityChange(int visibility) {
-        // Don't do anything if we're not connected
-        if (!connected) {
+        // Don't do anything if we're not connected or IME is currently open
+        if (!connected || currentImeBottom > 0) {
             return;
         }
 
@@ -3990,6 +4123,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             showGameMenu(null);
             return;
         }
+        markUserInitiatedDisconnect();
         super.onBackPressed();
     }
 
@@ -4226,7 +4360,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         prefConfig.enableTouchSensitivity = !prefConfig.enableTouchSensitivity;
     }
 
+    public void markUserInitiatedDisconnect() {
+        userInitiatedDisconnect = true;
+        AutoReconnectManager.clear(this);
+    }
+
     public void disconnect() {
+        markUserInitiatedDisconnect();
         if (prefConfig.smartClipboardSync) {
             getClipboard(-1);
         }
@@ -4245,6 +4385,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         builder.setMessage(R.string.game_dialog_message_quit_confirm);
 
         builder.setPositiveButton(getString(R.string.yes), (dialog, which) -> {
+            markUserInitiatedDisconnect();
             quitOnStop = true;
             dialog.dismiss();
             finish();
@@ -4345,6 +4486,203 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // Kick off flushing if not already scheduled
         if (commitTextQueue.size() == 1) {
             commitTextHandler.post(flushCommitTextQueue);
+        }
+    }
+
+    private int dpToPx(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
+
+    private boolean isPortraitViewport() {
+        View ref = gameRootLayout != null ? gameRootLayout : getWindow().getDecorView();
+        if (ref != null && ref.getWidth() > 0 && ref.getHeight() > 0) {
+            return ref.getHeight() > ref.getWidth();
+        }
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+    }
+
+    private void initPortraitOfficeBar() {
+        if (portraitOfficeBar == null) {
+            return;
+        }
+        View btnKeyboard = findViewById(R.id.btnPortraitKeyboard);
+        View btnDesktop = findViewById(R.id.btnPortraitDesktop);
+        View btnTaskView = findViewById(R.id.btnPortraitTaskView);
+        View btnMenu = findViewById(R.id.btnPortraitMenu);
+
+        if (btnKeyboard != null) {
+            btnKeyboard.setOnClickListener(v -> toggleKeyboard());
+        }
+        if (btnDesktop != null) {
+            btnDesktop.setOnClickListener(v -> sendKeys(new short[]{
+                    KeyboardTranslator.VK_LWIN,
+                    KeyboardTranslator.VK_D
+            }));
+        }
+        if (btnTaskView != null) {
+            btnTaskView.setOnClickListener(v -> sendKeys(new short[]{
+                    KeyboardTranslator.VK_LWIN,
+                    KeyboardTranslator.VK_TAB
+            }));
+        }
+        if (btnMenu != null) {
+            btnMenu.setOnClickListener(v -> showGameMenu(null));
+        }
+
+        updatePortraitOfficeBarVisibility();
+    }
+
+    private void updatePortraitOfficeBarVisibility() {
+        if (portraitOfficeBar == null) {
+            return;
+        }
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+        boolean shouldShow = !onExternelDisplay && !inPip && portraitBarUserVisible && isPortraitViewport();
+        int targetVisibility = shouldShow ? View.VISIBLE : View.GONE;
+        boolean changed = portraitOfficeBar.getVisibility() != targetVisibility;
+        if (changed) {
+            portraitOfficeBar.setVisibility(targetVisibility);
+        }
+        updatePortraitNavSpacerHeight();
+        if (changed) {
+            if (streamViewport != null) {
+                streamViewport.requestLayout();
+            }
+            if (streamContainer != null) {
+                streamContainer.requestLayout();
+            }
+        }
+    }
+
+    private void updatePortraitNavSpacerHeight() {
+        if (portraitOfficeBarNavSpacer == null) {
+            return;
+        }
+        int targetSpacerHeight = currentImeBottom > 0 ? 0 : Math.max(0, currentNavBarBottomInset);
+        ViewGroup.LayoutParams lp = portraitOfficeBarNavSpacer.getLayoutParams();
+        if (lp != null && lp.height != targetSpacerHeight) {
+            lp.height = targetSpacerHeight;
+            portraitOfficeBarNavSpacer.setLayoutParams(lp);
+        }
+    }
+
+    public void togglePortraitOfficeBar() {
+        portraitBarUserVisible = !portraitBarUserVisible;
+        updatePortraitOfficeBarVisibility();
+        if (!isPortraitViewport()) {
+            Toast.makeText(this, R.string.portrait_bar_only_in_portrait, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void setupImeAndInsetsAvoidance() {
+        View decorView = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decorView == null || gameRootLayout == null) {
+            return;
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(gameRootLayout, (v, insets) -> {
+            Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
+            Insets navInsets = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars());
+            lastInsetsImeBottom = imeInsets.bottom;
+            currentNavBarBottomInset = navInsets.bottom;
+            applyImeAndNavInsets(lastInsetsImeBottom, currentNavBarBottomInset);
+            return ViewCompat.onApplyWindowInsets(v, insets);
+        });
+        ViewCompat.requestApplyInsets(gameRootLayout);
+
+        imeGlobalLayoutListener = () -> {
+            updatePortraitOfficeBarVisibility();
+            refreshImeAvoidanceFromCurrentState();
+        };
+        decorView.getViewTreeObserver().addOnGlobalLayoutListener(imeGlobalLayoutListener);
+    }
+
+    private void refreshImeAvoidanceFromCurrentState() {
+        View decorView = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decorView == null || gameRootLayout == null) {
+            return;
+        }
+
+        int insetsIme = lastInsetsImeBottom;
+        int navBottom = currentNavBarBottomInset;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsets rootInsets = decorView.getRootWindowInsets();
+            if (rootInsets != null) {
+                insetsIme = rootInsets.getInsets(WindowInsets.Type.ime()).bottom;
+                navBottom = rootInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+                lastInsetsImeBottom = insetsIme;
+                currentNavBarBottomInset = navBottom;
+            }
+        }
+
+        int fallbackIme = 0;
+        boolean inMultiWindow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode();
+        if (!inMultiWindow) {
+            Rect visibleFrame = new Rect();
+            decorView.getWindowVisibleDisplayFrame(visibleFrame);
+            int decorHeight = decorView.getHeight();
+            if (decorHeight > 0 && visibleFrame.bottom > 0) {
+                int heightDiff = decorHeight - visibleFrame.bottom;
+                int imeThreshold = Math.max(dpToPx(120), decorHeight / 6);
+                if (heightDiff > imeThreshold) {
+                    fallbackIme = heightDiff;
+                }
+            }
+        }
+
+        int effectiveIme = insetsIme > 0 ? insetsIme : fallbackIme;
+        applyImeAndNavInsets(effectiveIme, navBottom);
+    }
+
+    private void applyImeAndNavInsets(int imeBottom, int navBottom) {
+        if (gameRootLayout == null) {
+            return;
+        }
+        int previousImeBottom = currentImeBottom;
+        currentImeBottom = Math.max(0, imeBottom);
+        currentNavBarBottomInset = Math.max(0, navBottom);
+
+        View decorView = getWindow() != null ? getWindow().getDecorView() : null;
+        int alreadyShrunk = 0;
+        if (decorView != null && decorView.getHeight() > 0 && gameRootLayout.getHeight() > 0) {
+            int[] rootLoc = new int[2];
+            gameRootLayout.getLocationInWindow(rootLoc);
+            int rootBottom = rootLoc[1] + gameRootLayout.getHeight();
+            alreadyShrunk = Math.max(0, decorView.getHeight() - rootBottom);
+        }
+
+        int targetBottomPadding = Math.max(0, currentImeBottom - alreadyShrunk);
+        boolean paddingChanged = targetBottomPadding != lastAppliedRootBottomPadding
+                || gameRootLayout.getPaddingBottom() != targetBottomPadding;
+
+        if (paddingChanged) {
+            lastAppliedRootBottomPadding = targetBottomPadding;
+            gameRootLayout.setPadding(
+                    gameRootLayout.getPaddingLeft(),
+                    gameRootLayout.getPaddingTop(),
+                    gameRootLayout.getPaddingRight(),
+                    targetBottomPadding
+            );
+        }
+
+        updatePortraitNavSpacerHeight();
+
+        if (streamContainer != null) {
+            streamContainer.setImeAvoidanceFit(currentImeBottom > 0);
+        }
+
+        if (paddingChanged || (previousImeBottom > 0) != (currentImeBottom > 0)) {
+            if (streamViewport != null) {
+                streamViewport.requestLayout();
+            }
+            if (streamContainer != null) {
+                streamContainer.requestLayout();
+            }
+        }
+
+        if (previousImeBottom > 0 && currentImeBottom == 0) {
+            hideSystemUi(300);
         }
     }
 

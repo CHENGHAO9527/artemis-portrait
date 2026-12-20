@@ -17,6 +17,7 @@ import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.ui.AdapterFragment;
 import com.limelight.ui.AdapterFragmentCallbacks;
+import com.limelight.utils.AutoReconnectManager;
 import com.limelight.utils.CacheHelper;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.ServerHelper;
@@ -36,7 +37,9 @@ import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.view.ContextMenu;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -67,6 +70,20 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
     private int lastRunningAppId;
     private boolean suspendGridUpdates;
     private boolean inForeground;
+    private final Handler autoReconnectHandler = new Handler(Looper.getMainLooper());
+    private final Runnable autoReconnectRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!inForeground || isFinishing() || isDestroyed()) {
+                return;
+            }
+            Intent reconnectIntent = AutoReconnectManager.consumeReconnectIntent(AppView.this);
+            if (reconnectIntent != null) {
+                Toast.makeText(AppView.this, R.string.portrait_auto_reconnecting, Toast.LENGTH_SHORT).show();
+                startActivity(reconnectIntent);
+            }
+        }
+    };
     private boolean showHiddenApps;
     private HashSet<Integer> hiddenAppIds = new HashSet<>();
 
@@ -398,6 +415,11 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         inForeground = true;
         startComputerUpdates();
 
+        autoReconnectHandler.removeCallbacks(autoReconnectRunnable);
+        if (AutoReconnectManager.hasPendingReconnect(this)) {
+            autoReconnectHandler.postDelayed(autoReconnectRunnable, 150);
+        }
+
         ExtendedFloatingActionButton profilesButton = findViewById(R.id.profilesButton);
         // User report Samsung and Xiaomi devices have this problem
         // Why just these two brands have the most problems?
@@ -418,6 +440,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         super.onPause();
 
         inForeground = false;
+        autoReconnectHandler.removeCallbacks(autoReconnectRunnable);
         stopComputerUpdates();
     }
 
@@ -556,6 +579,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 UiHelper.displayQuitConfirmationDialog(this, new Runnable() {
                     @Override
                     public void run() {
+                        AutoReconnectManager.clear(AppView.this);
                         suspendGridUpdates = true;
                         ServerHelper.doQuit(AppView.this, computer,
                                 app.app, managerBinder, new Runnable() {

@@ -1,119 +1,233 @@
-<merge xmlns:android="http://schemas.android.com/apk/res/android"
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/gameRootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    tools:context=".Game" >
+    android:orientation="vertical"
+    android:background="#000000"
+    tools:context=".Game">
 
-    <View
-        android:id="@+id/backgroundTouchView"
+    <!-- Dedicated remote desktop viewport: strictly above portrait toolbar and IME -->
+    <FrameLayout
+        android:id="@+id/streamViewport"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_gravity="center" />
-    
-    <com.limelight.ui.StreamContainer
-        android:id="@+id/streamContainer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_gravity="center"
-        android:defaultFocusHighlightEnabled="false"
-        android:focusable="true"
-        android:focusableInTouchMode="true"
-        android:focusedByDefault="true">
-    <requestFocus />
-    </com.limelight.ui.StreamContainer>
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipChildren="true"
+        android:clipToPadding="true">
 
-<!--    <com.limelight.ui.ApertureViewGroup-->
-<!--        android:layout_width="match_parent"-->
-<!--        android:layout_height="match_parent"-->
-<!--        app:aperture_color1="#5CF950"-->
-<!--        android:layout_gravity="center"-->
-<!--        android:padding="5dp"-->
-<!--        app:aperture_color2="#FC9595"-->
-<!--        app:aperture_border_width="10dp"-->
-<!--        app:aperture_border_angle="24dp"-->
-<!--        app:aperture_duration="6000"-->
-<!--        app:aperture_middle_color="#6CD2F8">-->
-<!--    </com.limelight.ui.ApertureViewGroup>-->
+        <View
+            android:id="@+id/backgroundTouchView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
 
-    <TextView
-        android:id="@+id/notificationOverlay"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginRight="10dp"
-        android:layout_marginEnd="10dp"
-        android:layout_marginTop="10dp"
-        android:layout_gravity="right"
-        android:textAppearance="?android:attr/textAppearanceLarge"
-        android:gravity="right"
-        android:background="#80000000"
-        android:preferKeepClear="true"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:id="@+id/performanceOverlay"
-        android:orientation="vertical"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        <com.limelight.ui.StreamContainer
+            android:id="@+id/streamContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:defaultFocusHighlightEnabled="false"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:focusedByDefault="true">
+            <requestFocus />
+        </com.limelight.ui.StreamContainer>
 
         <TextView
-            android:id="@+id/performanceOverlayBig"
+            android:id="@+id/notificationOverlay"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginLeft="10dp"
-            android:layout_marginStart="10dp"
+            android:layout_marginRight="10dp"
+            android:layout_marginEnd="10dp"
             android:layout_marginTop="10dp"
-            android:layout_gravity="left"
-            android:textAppearance="?android:attr/textAppearanceSmall"
-            android:gravity="left"
+            android:layout_gravity="right"
+            android:textAppearance="?android:attr/textAppearanceLarge"
+            android:gravity="right"
             android:background="#80000000"
             android:preferKeepClear="true"
             android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/performanceOverlayLite"
-            tools:text="延迟/解码：109ms/7ms 丢包率：69% FPS：60"
-            android:textSize="10sp"
-            android:layout_marginTop="4dp"
-            android:background="@drawable/ic_hud_bg"
-            android:paddingLeft="5dp"
-            android:paddingRight="5dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp"
+        <LinearLayout
+            android:id="@+id/performanceOverlay"
+            android:orientation="vertical"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <TextView
+                android:id="@+id/performanceOverlayBig"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="10dp"
+                android:layout_gravity="left"
+                android:textAppearance="?android:attr/textAppearanceSmall"
+                android:gravity="left"
+                android:background="#80000000"
+                android:preferKeepClear="true"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/performanceOverlayLite"
+                tools:text="延迟/解码：109ms/7ms 丢包率：69% FPS：60"
+                android:textSize="10sp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/ic_hud_bg"
+                android:paddingLeft="5dp"
+                android:paddingRight="5dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
+                android:visibility="gone"
+                android:textAppearance="?android:attr/textAppearanceLarge"
+                android:layout_gravity="center_horizontal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"/>
+
+        </LinearLayout>
+
+        <!-- Floating Menu Button -->
+        <ImageButton
+            android:id="@+id/floatingMenuButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/floating_menu_button"
+            android:contentDescription="@string/menu_button"
+            android:src="@drawable/ic_menu"
+            android:padding="6dp"
             android:visibility="gone"
-            android:textAppearance="?android:attr/textAppearanceLarge"
-            android:layout_gravity="center_horizontal"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"/>
+            android:elevation="9999dp" />
+
+        <ImageButton
+            android:id="@+id/overlayToggleZoomButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/floating_menu_button"
+            android:src="@drawable/ic_zoom_toggle"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:contentDescription="@string/toggle_pan_zoom_mode"
+            android:visibility="gone"
+            android:elevation="9999dp" />
+
+    </FrameLayout>
+
+    <!-- Portrait-only dedicated bottom office toolbar (never overlays remote video) -->
+    <LinearLayout
+        android:id="@+id/portraitOfficeBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#141416"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#2A2A2E" />
+
+        <LinearLayout
+            android:id="@+id/portraitOfficeBarButtons"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/btnPortraitKeyboard"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/portrait_bar_keyboard"
+                android:textColor="#F2F2F7"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:background="@drawable/bg_portrait_bar_button"
+                android:clickable="true"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:background="#2A2A2E" />
+
+            <TextView
+                android:id="@+id/btnPortraitDesktop"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/portrait_bar_desktop"
+                android:textColor="#F2F2F7"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:background="@drawable/bg_portrait_bar_button"
+                android:clickable="true"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:background="#2A2A2E" />
+
+            <TextView
+                android:id="@+id/btnPortraitTaskView"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/portrait_bar_task_view"
+                android:textColor="#F2F2F7"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:background="@drawable/bg_portrait_bar_button"
+                android:clickable="true"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="20dp"
+                android:background="#2A2A2E" />
+
+            <TextView
+                android:id="@+id/btnPortraitMenu"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/portrait_bar_menu"
+                android:textColor="#F2F2F7"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:background="@drawable/bg_portrait_bar_button"
+                android:clickable="true"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+        </LinearLayout>
+
+        <!-- Dynamic bottom safe-area spacer for system navigation / gesture bar -->
+        <View
+            android:id="@+id/portraitOfficeBarNavSpacer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:background="#141416" />
 
     </LinearLayout>
 
-    <!-- Floating Menu Button -->
-    <ImageButton
-        android:id="@+id/floatingMenuButton"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_gravity="top|start"
-        android:layout_marginTop="24dp"
-        android:background="@drawable/floating_menu_button"
-        android:contentDescription="@string/menu_button"
-        android:src="@drawable/ic_menu"
-        android:padding="6dp"
-        android:visibility="gone"
-        android:elevation="9999dp" />
-
-    <ImageButton
-        android:id="@+id/overlayToggleZoomButton"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="24dp"
-        android:background="@drawable/floating_menu_button"
-        android:src="@drawable/ic_zoom_toggle"
-        android:padding="6dp"
-        android:scaleType="fitCenter"
-        android:contentDescription="@string/toggle_pan_zoom_mode"
-        android:visibility="gone"
-        android:elevation="9999dp" />
-
-</merge>
+</LinearLayout>

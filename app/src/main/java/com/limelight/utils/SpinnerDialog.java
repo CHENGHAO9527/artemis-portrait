@@ -8,6 +8,8 @@ import android.app.ProgressDialog;
 import android.content.DialogInterface;
 import android.content.DialogInterface.OnCancelListener;
 
+import com.limelight.Game;
+
 public class SpinnerDialog implements Runnable,OnCancelListener {
     private final String title;
     private final String message;
@@ -112,6 +114,10 @@ public class SpinnerDialog implements Runnable,OnCancelListener {
     public void onCancel(DialogInterface dialog) {
         synchronized (rundownDialogs) {
             rundownDialogs.remove(this);
+        }
+
+        if (activity instanceof Game) {
+            ((Game) activity).markUserInitiatedDisconnect();
         }
 
         // This will only be called if finish was true, so we don't need to check again

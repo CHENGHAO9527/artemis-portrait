@@ -77,9 +77,26 @@ public class PanZoomHandler {
     }
 
     public void handleSurfaceChange() {
-        if (childWidth == 0 || parent == null) {
+        if (parent == null) {
             // Retrieve parent, should handle both built-in display and external display
             parent = (View)streamView.getParent();
+        }
+        if (parent == null || streamView.getWidth() <= 0 || streamView.getHeight() <= 0) {
+            return;
+        }
+
+        if (scaleFactor <= 1.0001f) {
+            childX = 0;
+            childY = 0;
+            streamView.setX(0);
+            streamView.setY(0);
+            updateDimensions();
+            return;
+        }
+
+        if (childWidth == 0 || childHeight == 0) {
+            updateDimensions();
+            constrainToBounds();
             return;
         }
 
@@ -89,6 +106,9 @@ public class PanZoomHandler {
         float prevParentHeight = parentHeight;
 
         updateDimensions();
+        if (childWidth <= 0 || childHeight <= 0) {
+            return;
+        }
 
         float viewScaleX = childWidth / prevChildWidth;
         float viewScaleY = childHeight / prevChildHeight;

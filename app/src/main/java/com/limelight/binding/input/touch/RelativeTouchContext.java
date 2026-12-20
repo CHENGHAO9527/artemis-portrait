@@ -149,8 +149,15 @@ public class RelativeTouchContext implements TouchContext {
     public boolean touchDownEvent(int eventX, int eventY, long eventTime, boolean isNewFinger)
     {
         // Get the view dimensions to scale inputs on this touch
-        xFactor = referenceWidth / (double)targetView.getWidth();
-        yFactor = referenceHeight / (double)targetView.getHeight();
+        int viewWidth = targetView.getWidth();
+        int viewHeight = targetView.getHeight();
+        if (viewWidth > 0 && viewHeight > 0) {
+            xFactor = referenceWidth / (double)viewWidth;
+            yFactor = referenceHeight / (double)viewHeight;
+        } else {
+            xFactor = 1.0;
+            yFactor = 1.0;
+        }
 
         originalTouchX = lastTouchX = eventX;
         originalTouchY = lastTouchY = eventY;
