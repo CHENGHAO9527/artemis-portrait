@@ -198,6 +198,15 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private boolean everConnected = false;
     private boolean userInitiatedDisconnect = false;
     private boolean connectionFailedOrTerminated = false;
+    private boolean restartingForOrientation = false;
+    private boolean isActivityResumed = false;
+    private boolean manualOrientationOverride = false;
+    private Runnable orientationReconnectRunnable;
+    private static long lastOrientationReconnectTimestampMs = 0L;
+    private static int lastOrientationReconnectTarget = Configuration.ORIENTATION_UNDEFINED;
+    private static final long ORIENTATION_RECONNECT_DEBOUNCE_MS = 500L;
+    private static final long ORIENTATION_RECONNECT_COOLDOWN_MS = 4000L;
+    private static final String EXTRA_MANUAL_ORIENTATION = "PortraitManualOrientation";
     private boolean autoEnterPip = false;
     private boolean surfaceCreated = false;
     private boolean attemptedConnection = false;
@@ -441,7 +450,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             }
 
             if (prefConfig.autoOrientation) {
-                currentOrientation = getResources().getConfiguration().orientation;
+                int manualOrient = getIntent().getIntExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_UNDEFINED);
+                if (manualOrient == Configuration.ORIENTATION_PORTRAIT || manualOrient == Configuration.ORIENTATION_LANDSCAPE) {
+                    manualOrientationOverride = true;
+                    currentOrientation = manualOrient;
+                } else {
+                    currentOrientation = getResources().getConfiguration().orientation;
+                }
             } else {
                 currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
             }
@@ -1227,8 +1242,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
             }
         }
+        else if (prefConfig.autoOrientation && !manualOrientationOverride) {
+            // Follow physical rotation while respecting Android's system Portrait Lock toggle
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
+        }
         else {
-            // Lock to current orientation
+            // Lock to explicit orientation (non-autoOrientation or manual menu rotation)
             if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
             } else {
@@ -1240,6 +1259,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+
+        if (!onExternelDisplay && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode())) {
+            if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT
+                    || newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                currentOrientation = newConfig.orientation;
+            }
+        }
 
         // Set requested orientation for possible new screen size
         setPreferredOrientationForActivity();
@@ -1259,6 +1285,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         updatePortraitOfficeBarVisibility();
         refreshImeAvoidanceFromCurrentState();
+
+        if (!onExternelDisplay && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode())) {
+            if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE && currentImeBottom == 0) {
+                // Enter full immersive landscape immediately
+                hideSystemUi(100);
+            }
+            scheduleOrientationResolutionSyncIfNeeded(currentOrientation);
+        }
 
         // Hide on-screen overlays in PiP mode
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1683,6 +1717,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             }
         }
 
+        // Always record true stream aspect ratio so full-width bottom-aligned IME crop works even in STRETCH mode
+        if (displayWidth > 0 && displayHeight > 0) {
+            streamContainer.setStreamAspectRatio((double) displayWidth / (double) displayHeight);
+        }
+
         // Don't do setFixedSize since it might not update the view dimensions correctly when entering PiP mode
         if (!(prefConfig.videoScaleMode == PreferenceConfiguration.ScaleMode.STRETCH || aspectRatioMatch)) {
             // Set the surface to scale based on the aspect ratio of the stream
@@ -1767,10 +1806,19 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        isActivityResumed = true;
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
 
-        instance = null;
+        if (instance == this) {
+            instance = null;
+        }
+        cancelPendingOrientationReconnect();
         timerHandler.removeCallbacksAndMessages(null);
 
         if (prefConfig.enableFullExDisplay) handleDisplayRemoved();
@@ -1820,6 +1868,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     protected void onPause() {
+        isActivityResumed = false;
+        cancelPendingOrientationReconnect();
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -1852,7 +1902,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
 
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
-        if (everConnected && !userInitiatedDisconnect && !connectionFailedOrTerminated
+        if (restartingForOrientation) {
+            AutoReconnectManager.clear(this);
+        } else if (everConnected && !userInitiatedDisconnect && !connectionFailedOrTerminated
                 && !inPip && !isChangingConfigurations() && !onExternelDisplay) {
             AutoReconnectManager.saveSession(this, getIntent());
         } else {
@@ -1936,7 +1988,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         }
 
-        finish();
+        if (!restartingForOrientation) {
+            finish();
+        }
     }
 
     public static String formatCurrentTime(long currentTimeMillis) {
@@ -2632,9 +2686,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             normalizedY=normalized[1];
         }
         // For the containing background view, we must subtract the origin
-        // of the StreamView to get video-relative coordinates.
+        // of the StreamView to get video-relative coordinates (including negative top offset
+        // when bottom-aligned IME crop is active, plus inner SurfaceView PanZoom transform).
         if (view != streamContainer) {
             float[] normalized = getNormalizedCoordinates(streamContainer, normalizedX, normalizedY);
+            normalizedX = normalized[0];
+            normalizedY = normalized[1];
+        } else {
+            float[] normalized = applySurfaceViewInverseTransform(normalizedX, normalizedY);
             normalizedX = normalized[0];
             normalizedY = normalized[1];
         }
@@ -2657,6 +2716,19 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         return new float[] { normalizedX, normalizedY };
     }
 
+    private float[] applySurfaceViewInverseTransform(float x, float y) {
+        if (streamContainer != null) {
+            SurfaceView sv = streamContainer.getSurfaceView();
+            if (sv != null) {
+                float svScaleX = sv.getScaleX();
+                float svScaleY = sv.getScaleY();
+                x = (x - sv.getX()) / (svScaleX == 0f ? 1f : svScaleX);
+                y = (y - sv.getY()) / (svScaleY == 0f ? 1f : svScaleY);
+            }
+        }
+        return new float[] { x, y };
+    }
+
     private float[] getNormalizedCoordinates(View streamView, float rawX, float rawY) {
         float scaleX = streamView.getScaleX();
         float scaleY = streamView.getScaleY();
@@ -2664,14 +2736,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         float normalizedX = (rawX - streamView.getX()) / (scaleX == 0f ? 1f : scaleX);
         float normalizedY = (rawY - streamView.getY()) / (scaleY == 0f ? 1f : scaleY);
 
-        if (streamView == streamContainer && streamContainer != null) {
-            SurfaceView sv = streamContainer.getSurfaceView();
-            if (sv != null) {
-                float svScaleX = sv.getScaleX();
-                float svScaleY = sv.getScaleY();
-                normalizedX = (normalizedX - sv.getX()) / (svScaleX == 0f ? 1f : svScaleX);
-                normalizedY = (normalizedY - sv.getY()) / (svScaleY == 0f ? 1f : svScaleY);
-            }
+        if (streamView == streamContainer) {
+            return applySurfaceViewInverseTransform(normalizedX, normalizedY);
         }
 
         return new float[] { normalizedX, normalizedY };
@@ -3500,11 +3566,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // For our StreamView itself, we can use the coordinates unmodified.
 
         if (touchedView == streamContainer) {
-            eventX = event.getX(0);
-            eventY = event.getY(0);
+            float[] normalized = applySurfaceViewInverseTransform(event.getX(0), event.getY(0));
+            eventX = normalized[0];
+            eventY = normalized[1];
         } else {
             // For the containing background view, convert into video-relative coordinates
-            // accounting for StreamContainer offset and PanZoomHandler SurfaceView transform.
+            // accounting for StreamContainer offset (including negative top when bottom-aligned
+            // IME crop is active) and PanZoomHandler SurfaceView transform.
             float[] normalized = getNormalizedCoordinates(streamContainer, event.getX(0), event.getY(0));
             eventX = normalized[0];
             eventY = normalized[1];
@@ -4171,13 +4239,18 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     public void rotateScreen() {
+        manualOrientationOverride = true;
         if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
             currentOrientation = Configuration.ORIENTATION_PORTRAIT;
+            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_PORTRAIT);
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);
         } else {
             currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
+            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_LANDSCAPE);
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
         }
+        updatePortraitOfficeBarVisibility();
+        scheduleOrientationResolutionSyncIfNeeded(currentOrientation);
     }
 
     /**
@@ -4686,11 +4759,27 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         updatePortraitNavSpacerHeight();
 
+        boolean useBottomAlignedImeCrop = currentImeBottom > 0 && isPortraitViewport();
+        boolean gravityChanged = false;
         if (streamContainer != null) {
-            streamContainer.setImeAvoidanceFit(currentImeBottom > 0);
+            streamContainer.setImeBottomAlignedCrop(useBottomAlignedImeCrop);
+            ViewGroup.LayoutParams rawLp = streamContainer.getLayoutParams();
+            if (rawLp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams scParams = (FrameLayout.LayoutParams) rawLp;
+                int desiredGravity = useBottomAlignedImeCrop
+                        ? (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL)
+                        : (prefConfig != null && prefConfig.alignDisplayTopCenter
+                                ? (Gravity.CENTER_HORIZONTAL | Gravity.TOP)
+                                : Gravity.CENTER);
+                if (scParams.gravity != desiredGravity) {
+                    scParams.gravity = desiredGravity;
+                    streamContainer.setLayoutParams(scParams);
+                    gravityChanged = true;
+                }
+            }
         }
 
-        if (paddingChanged || (previousImeBottom > 0) != (currentImeBottom > 0)) {
+        if (paddingChanged || gravityChanged || (previousImeBottom > 0) != (currentImeBottom > 0)) {
             if (streamViewport != null) {
                 streamViewport.requestLayout();
             }
@@ -4702,6 +4791,119 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         if (previousImeBottom > 0 && currentImeBottom == 0) {
             hideSystemUi(300);
         }
+    }
+
+    private void cancelPendingOrientationReconnect() {
+        if (timerHandler != null && orientationReconnectRunnable != null) {
+            timerHandler.removeCallbacks(orientationReconnectRunnable);
+            orientationReconnectRunnable = null;
+        }
+    }
+
+    private boolean isStreamOrientationMismatched(int orientation) {
+        if (displayWidth <= 0 || displayHeight <= 0 || displayWidth == displayHeight) {
+            return false;
+        }
+        boolean targetPortrait = orientation == Configuration.ORIENTATION_PORTRAIT;
+        boolean targetLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean streamPortrait = displayHeight > displayWidth;
+        boolean streamLandscape = displayWidth > displayHeight;
+        return (targetLandscape && streamPortrait) || (targetPortrait && streamLandscape);
+    }
+
+    private void scheduleOrientationResolutionSyncIfNeeded(int targetOrientation) {
+        cancelPendingOrientationReconnect();
+
+        if (prefConfig == null || !prefConfig.autoOrientation || !prefConfig.autoInvertVideoResolution) {
+            return;
+        }
+        if (onExternelDisplay || restartingForOrientation || userInitiatedDisconnect
+                || connectionFailedOrTerminated || !everConnected || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
+            return;
+        }
+        if (!isStreamOrientationMismatched(targetOrientation)) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (targetOrientation == lastOrientationReconnectTarget
+                && (now - lastOrientationReconnectTimestampMs) < ORIENTATION_RECONNECT_COOLDOWN_MS) {
+            LimeLog.info("Skipping duplicate orientation reconnect within cooldown window");
+            return;
+        }
+
+        orientationReconnectRunnable = () -> {
+            orientationReconnectRunnable = null;
+            if (!isActivityResumed || isFinishing() || isDestroyed() || restartingForOrientation
+                    || userInitiatedDisconnect || connectionFailedOrTerminated || !everConnected) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
+                return;
+            }
+            int latestOrientation = manualOrientationOverride
+                    ? currentOrientation
+                    : getResources().getConfiguration().orientation;
+            if (!isStreamOrientationMismatched(latestOrientation)) {
+                return;
+            }
+            triggerOrientationReconnect(latestOrientation);
+        };
+        timerHandler.postDelayed(orientationReconnectRunnable, ORIENTATION_RECONNECT_DEBOUNCE_MS);
+    }
+
+    private void triggerOrientationReconnect(int targetOrientation) {
+        restartingForOrientation = true;
+        lastOrientationReconnectTarget = targetOrientation;
+        lastOrientationReconnectTimestampMs = System.currentTimeMillis();
+
+        int toastRes = targetOrientation == Configuration.ORIENTATION_LANDSCAPE
+                ? R.string.portrait_switching_to_landscape
+                : R.string.portrait_switching_to_portrait;
+        Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show();
+
+        // Keep manual orientation override only if user explicitly chose Rotate Screen from menu
+        if (!manualOrientationOverride) {
+            getIntent().removeExtra(EXTRA_MANUAL_ORIENTATION);
+        }
+
+        AutoReconnectManager.clear(this);
+        connecting = false;
+        connected = false;
+        displayedFailureDialog = true;
+        updatePipAutoEnter();
+
+        if (controllerHandler != null) {
+            controllerHandler.stop();
+        }
+        if (decoderRenderer != null) {
+            decoderRenderer.prepareForStop();
+        }
+        UiHelper.notifyStreamEnded(this);
+
+        final NvConnection oldConn = conn;
+        conn = null;
+
+        new Thread(() -> {
+            if (oldConn != null) {
+                oldConn.stop();
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (isActivityResumed) {
+                    recreate();
+                } else if (!userInitiatedDisconnect) {
+                    // User switched away while tearing down; arm auto-reconnect for when they return
+                    AutoReconnectManager.saveSession(Game.this, getIntent());
+                    finish();
+                }
+            });
+        }).start();
     }
 
     /** Helper ricorsivo per trovare la prima SurfaceView nel layout corrente */

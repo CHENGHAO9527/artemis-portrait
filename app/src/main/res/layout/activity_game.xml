@@ -136,7 +136,7 @@
         <LinearLayout
             android:id="@+id/portraitOfficeBarButtons"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="42dp"
             android:orientation="horizontal"
             android:gravity="center_vertical">
 
@@ -148,7 +148,7 @@
                 android:gravity="center"
                 android:text="@string/portrait_bar_keyboard"
                 android:textColor="#F2F2F7"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:maxLines="1"
                 android:background="@drawable/bg_portrait_bar_button"
@@ -158,7 +158,7 @@
 
             <View
                 android:layout_width="1dp"
-                android:layout_height="20dp"
+                android:layout_height="16dp"
                 android:background="#2A2A2E" />
 
             <TextView
@@ -169,7 +169,7 @@
                 android:gravity="center"
                 android:text="@string/portrait_bar_desktop"
                 android:textColor="#F2F2F7"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:maxLines="1"
                 android:background="@drawable/bg_portrait_bar_button"
@@ -179,7 +179,7 @@
 
             <View
                 android:layout_width="1dp"
-                android:layout_height="20dp"
+                android:layout_height="16dp"
                 android:background="#2A2A2E" />
 
             <TextView
@@ -190,7 +190,7 @@
                 android:gravity="center"
                 android:text="@string/portrait_bar_task_view"
                 android:textColor="#F2F2F7"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:maxLines="1"
                 android:background="@drawable/bg_portrait_bar_button"
@@ -200,7 +200,7 @@
 
             <View
                 android:layout_width="1dp"
-                android:layout_height="20dp"
+                android:layout_height="16dp"
                 android:background="#2A2A2E" />
 
             <TextView
@@ -211,7 +211,7 @@
                 android:gravity="center"
                 android:text="@string/portrait_bar_menu"
                 android:textColor="#F2F2F7"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:maxLines="1"
                 android:background="@drawable/bg_portrait_bar_button"

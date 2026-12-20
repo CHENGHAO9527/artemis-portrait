@@ -2,7 +2,9 @@ package com.limelight.ui;
 
 import android.content.Context;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.opengl.GLSurfaceView;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.Surface;
@@ -51,8 +53,9 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
     private boolean commitTextEnabled = false;
 
     private double desiredAspectRatio;
+    private double streamAspectRatio;
     private boolean fillDisplay = false;
-    private boolean imeAvoidanceFit = false;
+    private boolean imeBottomAlignedCrop = false;
 
     private boolean isSurfaceReady = false;
 
@@ -103,7 +106,17 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
     // --- Aspect Ratio and Scaling Logic ---
     public void setDesiredAspectRatio(double aspectRatio) {
         this.desiredAspectRatio = aspectRatio;
+        if (aspectRatio > 0) {
+            this.streamAspectRatio = aspectRatio;
+        }
         requestLayout();
+    }
+
+    public void setStreamAspectRatio(double aspectRatio) {
+        this.streamAspectRatio = aspectRatio;
+        if (imeBottomAlignedCrop) {
+            requestLayout();
+        }
     }
 
     public void setFillDisplay(boolean fillDisplay) {
@@ -111,10 +124,11 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
         requestLayout();
     }
 
-    public void setImeAvoidanceFit(boolean imeAvoidanceFit) {
-        if (this.imeAvoidanceFit != imeAvoidanceFit) {
-            this.imeAvoidanceFit = imeAvoidanceFit;
+    public void setImeBottomAlignedCrop(boolean enabled) {
+        if (this.imeBottomAlignedCrop != enabled) {
+            this.imeBottomAlignedCrop = enabled;
             requestLayout();
+            post(this::updateSurfaceClipBounds);
         }
     }
 
@@ -124,16 +138,33 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
+
+        int widthSize = MeasureSpec.getSize(widthMeasureSpec);
+        int heightSize = MeasureSpec.getSize(heightMeasureSpec);
+
+        if (imeBottomAlignedCrop) {
+            double aspect = desiredAspectRatio > 0 ? desiredAspectRatio : streamAspectRatio;
+            if (aspect > 0 && widthSize > 0) {
+                // Keep 100% full viewport width & original aspect/font size; parent FrameLayout
+                // bottom-aligns StreamContainer so the excess top portion is cleanly cropped off.
+                int measuredWidth = widthSize;
+                int measuredHeight = Math.max(1, (int) Math.round(measuredWidth / aspect));
+                setMeasuredDimension(measuredWidth, measuredHeight);
+                int childWidthMeasureSpec = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY);
+                int childHeightMeasureSpec = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY);
+                measureChildren(childWidthMeasureSpec, childHeightMeasureSpec);
+                return;
+            }
+        }
+
         if (desiredAspectRatio == 0) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
 
-        int widthSize = MeasureSpec.getSize(widthMeasureSpec);
-        int heightSize = MeasureSpec.getSize(heightMeasureSpec);
         int measuredHeight, measuredWidth;
 
-        if (fillDisplay && !imeAvoidanceFit) {
+        if (fillDisplay) {
             if (widthSize < heightSize * desiredAspectRatio) {
                 measuredHeight = heightSize;
                 measuredWidth = (int)(heightSize * desiredAspectRatio);
@@ -155,6 +186,24 @@ public class StreamContainer extends FrameLayout implements SurfaceHolder.Callba
         int childWidthMeasureSpec = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY);
         int childHeightMeasureSpec = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY);
         measureChildren(childWidthMeasureSpec, childHeightMeasureSpec);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        updateSurfaceClipBounds();
+    }
+
+    private void updateSurfaceClipBounds() {
+        if (mSurfaceView == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return;
+        }
+        if (imeBottomAlignedCrop && getTop() < 0 && getWidth() > 0 && getHeight() > 0) {
+            int clipTop = Math.min(getHeight(), -getTop());
+            mSurfaceView.setClipBounds(new Rect(0, clipTop, getWidth(), getHeight()));
+        } else {
+            mSurfaceView.setClipBounds(null);
+        }
     }
 
     public void setInputCallbacks(InputCallbacks callbacks) {
