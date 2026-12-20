@@ -179,12 +179,14 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         settingsButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
+                AutoReconnectManager.clear(PcView.this);
                 startActivity(new Intent(PcView.this, StreamSettings.class));
             }
         });
         addComputerButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
+                AutoReconnectManager.clear(PcView.this);
                 Intent i = new Intent(PcView.this, AddComputerManually.class);
                 startActivity(i);
             }
@@ -198,6 +200,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         profilesButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
+                AutoReconnectManager.clear(PcView.this);
                 startActivity(new Intent(PcView.this, ProfilesActivity.class));
             }
         });

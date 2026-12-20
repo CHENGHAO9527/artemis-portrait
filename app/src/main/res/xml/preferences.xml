@@ -78,14 +78,14 @@
             android:title="@string/title_checkbox_forceTightThresholds"
             app:iconSpaceReserved="false" />
         <CheckBoxPreference
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="checkbox_use_virtual_display"
             android:summary="@string/summary_checkbox_use_virtual_display"
             android:title="@string/title_checkbox_use_virtual_display"
             app:iconSpaceReserved="false" />
 
         <CheckBoxPreference
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="checkbox_auto_orientation"
             android:summary="@string/summary_auto_orientation"
             android:title="@string/title_auto_orientation"

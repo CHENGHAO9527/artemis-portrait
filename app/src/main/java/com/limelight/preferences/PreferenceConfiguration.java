@@ -143,7 +143,8 @@ public class PreferenceConfiguration {
     static final String DEFAULT_FPS = "60";
     private static final boolean DEFAULT_ENABLE_ULTRA_LOW_LATENCY = false;
     private static final boolean DEFAULT_ENFORCE_DISPLAY_MODE = false;
-    private static final boolean DEFAULT_USE_VIRTUAL_DISPLAY = false;
+    private static final boolean DEFAULT_USE_VIRTUAL_DISPLAY = true;
+    private static final boolean DEFAULT_AUTO_ORIENTATION = true;
     private static final String DEFAULT_VIDEO_SCALE_MODE = "fit";
     private static final boolean DEFAULT_AUTO_INVERT_VIDEO_RESOLUTION = true;
     private static final int DEFAULT_RESOLUTION_SCALE_FACTOR = 100;
@@ -712,6 +713,57 @@ private static int getFramePacingValue(Context context) {
                 Build.FINGERPRINT.contains("PPR1.180610.011/4079208_2235.1395");
     }
 
+    private static final String PORTRAIT_DEFAULTS_MIGRATED_KEY = "portrait_defaults_v2_applied";
+
+    public static String getDefaultNativeLandscapeResolution(Context context) {
+        try {
+            android.view.WindowManager wm = (android.view.WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null) {
+                Display display = wm.getDefaultDisplay();
+                if (display != null) {
+                    int w, h;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        Display.Mode mode = display.getMode();
+                        w = mode.getPhysicalWidth();
+                        h = mode.getPhysicalHeight();
+                    } else {
+                        android.graphics.Point size = new android.graphics.Point();
+                        display.getRealSize(size);
+                        w = size.x;
+                        h = size.y;
+                    }
+                    int maxDim = Math.max(w, h) & ~1;
+                    int minDim = Math.min(w, h) & ~1;
+                    if (maxDim >= 640 && minDim >= 360) {
+                        return maxDim + "x" + minDim;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return DEFAULT_RESOLUTION;
+    }
+
+    public static void ensurePortraitEditionDefaults(Context context) {
+        if (context == null) {
+            return;
+        }
+        SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context);
+        if (prefs.getBoolean(PORTRAIT_DEFAULTS_MIGRATED_KEY, false)) {
+            return;
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putBoolean(CHECKBOX_AUTO_ORIENTATION, DEFAULT_AUTO_ORIENTATION);
+        editor.putBoolean(AUTO_INVERT_VIDEO_RESOLUTION_PREF_STRING, DEFAULT_AUTO_INVERT_VIDEO_RESOLUTION);
+        editor.putBoolean(USE_VIRTUAL_DISPLAY_PREF_STRING, DEFAULT_USE_VIRTUAL_DISPLAY);
+
+        String existingRes = prefs.getString(RESOLUTION_PREF_STRING, null);
+        if (existingRes == null || existingRes.isEmpty() || existingRes.equals(DEFAULT_RESOLUTION)) {
+            editor.putString(RESOLUTION_PREF_STRING, getDefaultNativeLandscapeResolution(context));
+        }
+        editor.putBoolean(PORTRAIT_DEFAULTS_MIGRATED_KEY, true);
+        editor.apply();
+    }
+
     public static PreferenceConfiguration readPreferences(Context context) {
         return readPreferences(context, null);
     }
@@ -941,7 +993,7 @@ private static int getFramePacingValue(Context context) {
         config.enableBackMenu = prefs.getBoolean(CHECKBOX_ENABLE_QUIT_DIALOG,true);
         config.enableFloatingButton = prefs.getBoolean(CHECKBOX_ENABLE_FLOATING_BUTTON,DEFAULT_ENABLE_FLOATING_BUTTON);
         config.showOverlayZoomToggleButton = prefs.getBoolean(CHECKBOX_SHOW_OVERLAY_ZOOM_TOGGLE_BUTTON, DEFAULT_SHOW_OVERLAY_TOGGLE_BUTTON);
-        config.autoOrientation = prefs.getBoolean(CHECKBOX_AUTO_ORIENTATION,false);
+        config.autoOrientation = prefs.getBoolean(CHECKBOX_AUTO_ORIENTATION, DEFAULT_AUTO_ORIENTATION);
         config.autoInvertVideoResolution = prefs.getBoolean(AUTO_INVERT_VIDEO_RESOLUTION_PREF_STRING, DEFAULT_AUTO_INVERT_VIDEO_RESOLUTION);
         config.resolutionScaleFactor = prefs.getInt(RESOLUTION_SCALE_FACTOR_PREF_STRING, DEFAULT_RESOLUTION_SCALE_FACTOR);
 

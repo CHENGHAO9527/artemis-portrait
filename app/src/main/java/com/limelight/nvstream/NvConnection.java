@@ -25,6 +25,8 @@ import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -48,7 +50,9 @@ public class NvConnection {
     private LimelightCryptoProvider cryptoProvider;
     private String uniqueId;
     private ConnectionContext context;
-    private static Semaphore connectionAllowed = new Semaphore(1);
+    private static final Semaphore connectionAllowed = new Semaphore(1);
+    private final AtomicBoolean permitAcquired = new AtomicBoolean(false);
+    private volatile boolean stopped = false;
     private final boolean isMonkey;
     private final Context appContext;
 
@@ -90,18 +94,24 @@ public class NvConnection {
     }
 
     public void stop() {
+        stopped = true;
+
         // Interrupt any pending connection. This is thread-safe.
         MoonBridge.interruptConnection();
 
         // Moonlight-core is not thread-safe with respect to connection start and stop, so
         // we must not invoke that functionality in parallel.
         synchronized (MoonBridge.class) {
-            MoonBridge.stopConnection();
-            MoonBridge.cleanupBridge();
+            if (permitAcquired.compareAndSet(true, false)) {
+                try {
+                    MoonBridge.stopConnection();
+                    MoonBridge.cleanupBridge();
+                } finally {
+                    // Now a pending connection can be processed
+                    connectionAllowed.release();
+                }
+            }
         }
-
-        // Now a pending connection can be processed
-        connectionAllowed.release();
     }
 
     private InetAddress resolveServerAddress() throws IOException {
@@ -399,6 +409,9 @@ public class NvConnection {
                 int tryCount = 0;
 
                 do {
+                    if (stopped) {
+                        return;
+                    }
                     boolean retry = false;
                     try {
                         if (!startApp()) {
@@ -439,22 +452,55 @@ public class NvConnection {
                     return;
                 }
 
+                if (stopped) {
+                    return;
+                }
+
                 ByteBuffer ib = ByteBuffer.allocate(16);
                 ib.putInt(context.riKeyId);
 
                 // Acquire the connection semaphore to ensure we only have one
-                // connection going at once.
+                // connection going at once, with bounded wait so a stale session
+                // can never deadlock future launches.
+                boolean acquired;
                 try {
-                    connectionAllowed.acquire();
+                    acquired = connectionAllowed.tryAcquire(5, TimeUnit.SECONDS);
+                    if (!acquired && !stopped) {
+                        LimeLog.warning("NvConnection: connectionAllowed timed out; interrupting stale connection");
+                        MoonBridge.interruptConnection();
+                        acquired = connectionAllowed.tryAcquire(5, TimeUnit.SECONDS);
+                    }
                 } catch (InterruptedException e) {
                     context.connListener.displayMessage(e.getMessage());
                     context.connListener.stageFailed(appName, 0, 0);
                     return;
                 }
 
+                if (!acquired) {
+                    if (!stopped) {
+                        context.connListener.displayMessage("Previous connection is still shutting down, please try again.");
+                        context.connListener.stageFailed(appName, 0, -408);
+                    }
+                    return;
+                }
+
+                permitAcquired.set(true);
+                if (stopped) {
+                    if (permitAcquired.compareAndSet(true, false)) {
+                        connectionAllowed.release();
+                    }
+                    return;
+                }
+
                 // Moonlight-core is not thread-safe with respect to connection start and stop, so
                 // we must not invoke that functionality in parallel.
                 synchronized (MoonBridge.class) {
+                    if (stopped) {
+                        if (permitAcquired.compareAndSet(true, false)) {
+                            connectionAllowed.release();
+                        }
+                        return;
+                    }
                     MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);
                     int ret = MoonBridge.startConnection(context.serverAddress.address,
                             context.serverAppVersion, context.serverGfeVersion, context.rtspSessionUrl,
@@ -471,9 +517,11 @@ public class NvConnection {
                             context.streamConfig.getColorRange());
                     if (ret != 0) {
                         // LiStartConnection() failed, so the caller is not expected
-                        // to stop the connection themselves. We need to release their
-                        // semaphore count for them.
-                        connectionAllowed.release();
+                        // to stop the connection themselves. Clean up and release permit.
+                        MoonBridge.cleanupBridge();
+                        if (permitAcquired.compareAndSet(true, false)) {
+                            connectionAllowed.release();
+                        }
                         return;
                     }
                 }

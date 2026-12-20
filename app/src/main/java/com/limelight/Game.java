@@ -363,6 +363,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         super.onCreate(savedInstanceState);
 
         instance = this;
+        AutoReconnectManager.clear(this);
         timerHandler = new Handler(Looper.getMainLooper());
 
         UiHelper.setLocale(this);
@@ -446,10 +447,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             }
 
             boolean portraitMode = currentOrientation == Configuration.ORIENTATION_PORTRAIT;
-            shouldInvertDecoderResolution = portraitMode && prefConfig.autoInvertVideoResolution;
+            boolean shouldSwapDimensions = portraitMode && prefConfig.autoInvertVideoResolution && (prefConfig.width > prefConfig.height);
 
-            displayWidth = shouldInvertDecoderResolution ? prefConfig.height : prefConfig.width;
-            displayHeight = shouldInvertDecoderResolution ? prefConfig.width : prefConfig.height;
+            displayWidth = shouldSwapDimensions ? prefConfig.height : prefConfig.width;
+            displayHeight = shouldSwapDimensions ? prefConfig.width : prefConfig.height;
+            shouldInvertDecoderResolution = prefConfig.autoInvertVideoResolution && (displayHeight > displayWidth);
 
             // Enter landscape unless we're on a square screen
             setPreferredOrientationForActivity();
@@ -489,9 +491,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         streamContainer.setCommitTextEnabled(prefConfig.enableCommitText);
 
         rootView = streamContainer.getParent();
-
-        initPortraitOfficeBar();
-        setupImeAndInsetsAvoidance();
 
         //串流画面 顶部居中显示
         if(prefConfig.alignDisplayTopCenter){
@@ -915,6 +914,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             if (!attemptedConnection) {
                 LimeLog.info("Surface is available, starting connection...");
                 attemptedConnection = true;
+                connecting = true;
 
                 // Der Decoder erhält die jeweils aktive Oberfläche vom Container
                 decoderRenderer.setRenderTarget(streamContainer.getSurface());
@@ -934,6 +934,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         overlayToggleButton = findViewById(R.id.overlayToggleZoomButton);
         setupOverlayToggleButton();
 
+        initPortraitOfficeBar();
+        setupImeAndInsetsAvoidance();
+
         //fixed size + pacing without back-pressure on MTK
         try {
             View root = findViewById(android.R.id.content);
@@ -941,10 +944,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             SurfaceView streamSurfaceView = findFirstSurfaceViewFrom(root);
 
             if (streamSurfaceView != null) {
-                // Avoid resizes/glitches that break the compositor
-                int vw = (prefConfig != null && prefConfig.width > 0) ? prefConfig.width : displayWidth;
-                int vh = (prefConfig != null && prefConfig.height > 0) ? prefConfig.height : displayHeight;
-                try { streamSurfaceView.getHolder().setFixedSize(vw, vh); } catch (Throwable ignored) {}
+                // Use actual negotiated stream orientation dimensions (portrait vs landscape)
+                int vw = displayWidth > 0 ? displayWidth : (prefConfig != null ? prefConfig.width : 0);
+                int vh = displayHeight > 0 ? displayHeight : (prefConfig != null ? prefConfig.height : 0);
+                if (vw > 0 && vh > 0) {
+                    try { streamSurfaceView.getHolder().setFixedSize(vw, vh); } catch (Throwable ignored) {}
+                }
                 try { streamSurfaceView.setZOrderOnTop(false); } catch (Throwable ignored) {}
                 try { streamSurfaceView.setZOrderMediaOverlay(false); } catch (Throwable ignored) {}
 
@@ -1353,9 +1358,19 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         int left = viewLocation[0];
         int top = viewLocation[1];
-        int width = view.getWidth();
-        int height = view.getHeight();
-        Rational aspectRatio = new Rational(width, height);
+        int width = Math.max(1, view.getWidth());
+        int height = Math.max(1, view.getHeight());
+        // Clamp PiP aspect ratio to Android's valid range [0.418410, 2.390000] to avoid
+        // IllegalArgumentException on tall 20:9 / 21:9 portrait displays.
+        double ratio = (double) width / (double) height;
+        Rational aspectRatio;
+        if (ratio < 0.42) {
+            aspectRatio = new Rational(42, 100);
+        } else if (ratio > 2.38) {
+            aspectRatio = new Rational(238, 100);
+        } else {
+            aspectRatio = new Rational(width, height);
+        }
         hint = new Rect(left, top, left + width, top + height);
 
         PictureInPictureParams.Builder builder =
@@ -3613,7 +3628,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
 
         if (errorCode == 0 && portFlags != 0 && (portTestResult == MoonBridge.ML_TEST_RESULT_INCONCLUSIVE || portTestResult == 0)) {
-            spinner.setMessage(getResources().getString(R.string.unlocking_or_starting));
+            if (spinner != null) {
+                spinner.setMessage(getResources().getString(R.string.unlocking_or_starting));
+            }
             return true;
         }
 
@@ -3622,6 +3639,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             public void run() {
                 connectionFailedOrTerminated = true;
                 AutoReconnectManager.clear(Game.this);
+                stopConnection();
 
                 if (spinner != null) {
                     spinner.dismiss();
@@ -3986,7 +4004,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             // Let the decoder know immediately that the surface is gone
             decoderRenderer.prepareForStop();
 
-            if (connected) {
+            if (connecting || connected) {
                 stopConnection();
             }
         }
