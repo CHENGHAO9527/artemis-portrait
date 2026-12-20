@@ -198,7 +198,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private boolean everConnected = false;
     private boolean userInitiatedDisconnect = false;
     private boolean connectionFailedOrTerminated = false;
-    private boolean restartingForOrientation = false;
+    private volatile boolean restartingForOrientation = false;
     private boolean isActivityResumed = false;
     private boolean manualOrientationOverride = false;
     private Runnable orientationReconnectRunnable;
@@ -3672,9 +3672,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                connectionFailedOrTerminated = true;
-                AutoReconnectManager.clear(Game.this);
-
                 if (spinner != null) {
                     spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
                 }
@@ -3720,6 +3717,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public boolean stageFailed(final String stage, final int portFlags, final int errorCode) {
+        if (restartingForOrientation) {
+            return false;
+        }
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
         final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
@@ -3734,6 +3734,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (restartingForOrientation) {
+                    return;
+                }
                 connectionFailedOrTerminated = true;
                 AutoReconnectManager.clear(Game.this);
                 stopConnection();
@@ -3802,6 +3805,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
+        if (restartingForOrientation) {
+            return;
+        }
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
         final int portFlags = MoonBridge.getPortFlagsFromTerminationErrorCode(errorCode);
@@ -3810,6 +3816,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (restartingForOrientation) {
+                    return;
+                }
                 connectionFailedOrTerminated = true;
                 AutoReconnectManager.clear(Game.this);
 
@@ -3922,7 +3931,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                connectionFailedOrTerminated = true;
+                connectionFailedOrTerminated = false;
                 AutoReconnectManager.clear(Game.this);
 
                 if (spinner != null) {
@@ -4282,6 +4291,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     public void switchToLandscapeMode() {
+        hideGameMenu();
         hideSoftKeyboardImmediate();
         cancelPendingOrientationReconnect();
         manualOrientationOverride = true;
@@ -4294,13 +4304,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
         hideSystemUi(0);
 
-        if (everConnected && !restartingForOrientation && !userInitiatedDisconnect
+        if ((everConnected || connecting) && !restartingForOrientation && !userInitiatedDisconnect
                 && !connectionFailedOrTerminated && isStreamOrientationMismatched(Configuration.ORIENTATION_LANDSCAPE)) {
             triggerOrientationReconnect(Configuration.ORIENTATION_LANDSCAPE);
         }
     }
 
     public void switchToPortraitMode() {
+        hideGameMenu();
         hideSoftKeyboardImmediate();
         cancelPendingOrientationReconnect();
         manualOrientationOverride = true;
@@ -4311,7 +4322,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);
         updatePortraitOfficeBarVisibility();
 
-        if (everConnected && !restartingForOrientation && !userInitiatedDisconnect
+        if ((everConnected || connecting) && !restartingForOrientation && !userInitiatedDisconnect
                 && !connectionFailedOrTerminated && isStreamOrientationMismatched(Configuration.ORIENTATION_PORTRAIT)) {
             triggerOrientationReconnect(Configuration.ORIENTATION_PORTRAIT);
         }
@@ -4669,7 +4680,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 fullH = Math.max(bounds.width(), bounds.height());
                 WindowInsets wi = wm.getWindowInsets();
                 if (wi != null) {
-                    navBottom = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+                    android.graphics.Insets nav = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars());
+                    navBottom = nav.bottom > 0 ? nav.bottom : Math.max(nav.left, nav.right);
                 }
             } else {
                 android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
@@ -4963,6 +4975,19 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         timerHandler.postDelayed(orientationReconnectRunnable, ORIENTATION_RECONNECT_DEBOUNCE_MS);
     }
 
+    private boolean isDesktopSessionForVirtualDisplayReset() {
+        if (Objects.equals(appUUID, NvApp.REMOTE_INPUT_UUID)) {
+            return false;
+        }
+        if (appName == null) {
+            return false;
+        }
+        String lower = appName.trim().toLowerCase(Locale.US);
+        return lower.contains("desktop")
+                || lower.contains("桌面")
+                || lower.contains("virtual display");
+    }
+
     private void triggerOrientationReconnect(int targetOrientation) {
         restartingForOrientation = true;
         lastOrientationReconnectTarget = targetOrientation;
@@ -4971,15 +4996,26 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         int toastRes = targetOrientation == Configuration.ORIENTATION_LANDSCAPE
                 ? R.string.portrait_switching_to_landscape
                 : R.string.portrait_switching_to_portrait;
-        Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show();
+        String switchingMsg = getString(toastRes);
+        Toast.makeText(this, switchingMsg, Toast.LENGTH_SHORT).show();
+        SpinnerDialog.closeDialogs(this);
+        spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
+                switchingMsg, false);
 
-        // Pass exact target orientation into recreated Game before conn.start() runs
-        getIntent().putExtra(EXTRA_TARGET_ORIENTATION, targetOrientation);
-        if (manualOrientationOverride) {
-            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, targetOrientation);
-        } else {
-            getIntent().removeExtra(EXTRA_MANUAL_ORIENTATION);
+        // Build a completely fresh Intent carrying the target orientation so the new Game
+        // instance has savedInstanceState == null and computes the exact resolution before conn.start().
+        final Intent freshIntent = new Intent(Game.this, Game.class);
+        Intent currentIntent = getIntent();
+        if (currentIntent != null && currentIntent.getExtras() != null) {
+            freshIntent.putExtras(currentIntent.getExtras());
         }
+        freshIntent.putExtra(EXTRA_TARGET_ORIENTATION, targetOrientation);
+        if (manualOrientationOverride) {
+            freshIntent.putExtra(EXTRA_MANUAL_ORIENTATION, targetOrientation);
+        } else {
+            freshIntent.removeExtra(EXTRA_MANUAL_ORIENTATION);
+        }
+        setIntent(freshIntent);
 
         AutoReconnectManager.clear(this);
         connecting = false;
@@ -4997,20 +5033,53 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         final NvConnection oldConn = conn;
         conn = null;
+        final boolean shouldResetVirtualDisplay = isDesktopSessionForVirtualDisplayReset();
 
         new Thread(() -> {
             if (oldConn != null) {
                 oldConn.stop();
             }
+
+            if (shouldResetVirtualDisplay) {
+                // Apollo keeps the existing virtual display resolution on /resume; only /cancel (quitApp)
+                // removes the old virtual display so the next /launch creates a fresh one at the target
+                // landscape or portrait resolution. Quitting "Desktop" never closes running PC apps.
+                try {
+                    Thread.sleep(150);
+                    NvHTTP resetHttp = httpConn;
+                    if (resetHttp == null && host != null) {
+                        resetHttp = new NvHTTP(
+                                new ComputerDetails.AddressTuple(host, port),
+                                httpsPort,
+                                uniqueId,
+                                serverCert,
+                                PlatformBinding.getCryptoProvider(Game.this)
+                        );
+                    }
+                    if (resetHttp != null) {
+                        LimeLog.info("Orientation switch: calling /cancel (quitApp) to rebuild virtual display for app=" + appName);
+                        boolean quitOk = resetHttp.quitApp();
+                        LimeLog.info("Orientation switch: quitApp returned " + quitOk);
+                        Thread.sleep(500);
+                    }
+                } catch (Throwable t) {
+                    LimeLog.warning("Orientation switch: quitApp failed, continuing reconnect: " + t.getMessage());
+                }
+            }
+
             runOnUiThread(() -> {
+                SpinnerDialog.closeDialogs(Game.this);
+                spinner = null;
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
                 if (isActivityResumed) {
-                    recreate();
+                    finish();
+                    startActivity(freshIntent);
+                    overridePendingTransition(0, 0);
                 } else if (!userInitiatedDisconnect) {
                     // User switched away while tearing down; arm auto-reconnect for when they return
-                    AutoReconnectManager.saveSession(Game.this, getIntent());
+                    AutoReconnectManager.saveSession(Game.this, freshIntent);
                     finish();
                 }
             });
