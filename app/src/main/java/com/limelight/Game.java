@@ -229,11 +229,18 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private StreamContainer streamContainer;
     private LinearLayout gameRootLayout;
     private FrameLayout streamViewport;
+    private View portraitTopSafeSpacer;
+    private View landscapeLeftSafeSpacer;
     private View portraitOfficeBar;
     private View portraitOfficeBarNavSpacer;
+    private View landscapeOfficeBar;
+    private View landscapeOfficeBarNavSpacer;
     private boolean portraitBarUserVisible = true;
     private int currentImeBottom = 0;
     private int currentNavBarBottomInset = 0;
+    private int currentPortraitTopSafeInset = 0;
+    private int currentLandscapeLeftSafeInset = 0;
+    private int currentLandscapeRightSafeInset = 0;
     private int lastInsetsImeBottom = 0;
     private int lastAppliedRootBottomPadding = 0;
     private ViewTreeObserver.OnGlobalLayoutListener imeGlobalLayoutListener;
@@ -456,40 +463,47 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 getIntent().removeExtra(EXTRA_TARGET_ORIENTATION);
             }
 
+            // Always lock orientation to explicit manual control (disable accidental sensor auto-rotation).
+            manualOrientationOverride = true;
             if (manualOrient == Configuration.ORIENTATION_PORTRAIT || manualOrient == Configuration.ORIENTATION_LANDSCAPE) {
-                manualOrientationOverride = true;
                 currentOrientation = manualOrient;
             } else if (targetOrient == Configuration.ORIENTATION_PORTRAIT || targetOrient == Configuration.ORIENTATION_LANDSCAPE) {
                 currentOrientation = targetOrient;
-            } else if (prefConfig.autoOrientation) {
-                currentOrientation = getResources().getConfiguration().orientation;
             } else {
-                currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
+                currentOrientation = Configuration.ORIENTATION_PORTRAIT;
             }
+            getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, currentOrientation);
 
             boolean portraitMode = currentOrientation == Configuration.ORIENTATION_PORTRAIT;
             int longSide = Math.max(prefConfig.width, prefConfig.height);
             int shortSide = Math.min(prefConfig.width, prefConfig.height);
 
             if (portraitMode) {
-                // Portrait MUST always request shortSide x viewport-adjusted longSide (e.g. 1080 x 2224)
+                // Portrait requests shortSide x viewport-adjusted longSide (subtracting top safe bar + bottom office bar)
                 int alignedWidth = Math.max(360, ((shortSide + 4) / 8) * 8);
                 int alignedHeight = Math.max(360, ((longSide + 4) / 8) * 8);
-                if (portraitBarUserVisible) {
-                    int[] viewportEst = estimatePortraitViewportSize();
-                    if (viewportEst != null && viewportEst[0] > 0 && viewportEst[1] > 0) {
-                        double viewportHOverW = (double) viewportEst[1] / (double) viewportEst[0];
-                        int adjustedH = (int) Math.round(alignedWidth * viewportHOverW);
-                        adjustedH = Math.min(longSide, Math.max(alignedWidth, adjustedH));
-                        alignedHeight = Math.max(360, ((adjustedH + 4) / 8) * 8);
-                    }
+                int[] viewportEst = estimatePortraitViewportSize();
+                if (viewportEst != null && viewportEst[0] > 0 && viewportEst[1] > 0) {
+                    double viewportHOverW = (double) viewportEst[1] / (double) viewportEst[0];
+                    int adjustedH = (int) Math.round(alignedWidth * viewportHOverW);
+                    adjustedH = Math.min(longSide, Math.max(alignedWidth, adjustedH));
+                    alignedHeight = Math.max(360, ((adjustedH + 4) / 8) * 8);
                 }
                 displayWidth = alignedWidth;
                 displayHeight = alignedHeight;
             } else {
-                // Landscape MUST always request longSide x shortSide (e.g. 2400 x 1080)
-                displayWidth = Math.max(360, ((longSide + 4) / 8) * 8);
-                displayHeight = Math.max(360, ((shortSide + 4) / 8) * 8);
+                // Landscape requests viewport-adjusted longSide x shortSide (subtracting left cutout/corner + right office bar, zero top bar)
+                int alignedWidth = Math.max(360, ((longSide + 4) / 8) * 8);
+                int alignedHeight = Math.max(360, ((shortSide + 4) / 8) * 8);
+                int[] viewportEst = estimateLandscapeViewportSize();
+                if (viewportEst != null && viewportEst[0] > 0 && viewportEst[1] > 0) {
+                    double viewportWOverH = (double) viewportEst[0] / (double) viewportEst[1];
+                    int adjustedW = (int) Math.round(alignedHeight * viewportWOverH);
+                    adjustedW = Math.min(longSide, Math.max(alignedHeight, adjustedW));
+                    alignedWidth = Math.max(360, ((adjustedW + 4) / 8) * 8);
+                }
+                displayWidth = alignedWidth;
+                displayHeight = alignedHeight;
             }
             shouldInvertDecoderResolution = prefConfig.autoInvertVideoResolution && (displayHeight > displayWidth);
             LimeLog.info("Resolved stream orientation=" + (portraitMode ? "PORTRAIT" : "LANDSCAPE")
@@ -524,8 +538,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // Listen for non-touch events on the game surface
         gameRootLayout = findViewById(R.id.gameRootLayout);
         streamViewport = findViewById(R.id.streamViewport);
+        portraitTopSafeSpacer = findViewById(R.id.portraitTopSafeSpacer);
+        landscapeLeftSafeSpacer = findViewById(R.id.landscapeLeftSafeSpacer);
         portraitOfficeBar = findViewById(R.id.portraitOfficeBar);
         portraitOfficeBarNavSpacer = findViewById(R.id.portraitOfficeBarNavSpacer);
+        landscapeOfficeBar = findViewById(R.id.landscapeOfficeBar);
+        landscapeOfficeBarNavSpacer = findViewById(R.id.landscapeOfficeBarNavSpacer);
 
         streamContainer = findViewById(R.id.streamContainer);
         streamContainer.init(this, prefConfig);
@@ -1271,12 +1289,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
             }
         }
-        else if (prefConfig.autoOrientation && !manualOrientationOverride) {
-            // Follow physical rotation while respecting Android's system Portrait Lock toggle
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
-        }
         else {
-            // Lock to explicit orientation (non-autoOrientation or manual menu rotation)
+            // Always lock strictly to the explicitly selected orientation (manual switch only; no sensor flip)
             if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
             } else {
@@ -1289,14 +1303,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
 
-        if (!onExternelDisplay && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode())) {
-            if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT
-                    || newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                currentOrientation = newConfig.orientation;
-            }
-        }
-
-        // Set requested orientation for possible new screen size
+        // Do not let sensor configuration changes override manual orientation or trigger auto-reconnect.
         setPreferredOrientationForActivity();
 
         if (virtualController != null) {
@@ -1320,7 +1327,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 // Enter full immersive landscape immediately
                 hideSystemUi(100);
             }
-            scheduleOrientationResolutionSyncIfNeeded(currentOrientation);
         }
 
         // Hide on-screen overlays in PiP mode
@@ -4299,9 +4305,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         getIntent().putExtra(EXTRA_MANUAL_ORIENTATION, Configuration.ORIENTATION_LANDSCAPE);
         getIntent().putExtra(EXTRA_TARGET_ORIENTATION, Configuration.ORIENTATION_LANDSCAPE);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
-        if (portraitOfficeBar != null) {
-            portraitOfficeBar.setVisibility(View.GONE);
-        }
+        updatePortraitOfficeBarVisibility();
         hideSystemUi(0);
 
         if ((everConnected || connecting) && !restartingForOrientation && !userInitiatedDisconnect
@@ -4667,21 +4671,106 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         return Math.round(dp * getResources().getDisplayMetrics().density);
     }
 
+    private int getStatusBarHeightDimenPx() {
+        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return resId > 0 ? getResources().getDimensionPixelSize(resId) : 0;
+    }
+
+    private int extractPortraitTopSafeInsetPx(WindowInsets wi, boolean currentlyPortrait) {
+        int topSafe = getStatusBarHeightDimenPx();
+        if (wi != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets st = wi.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars());
+                topSafe = Math.max(topSafe, st.top);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                android.view.DisplayCutout cutout = wi.getDisplayCutout();
+                if (cutout != null) {
+                    int cutoutInset = currentlyPortrait
+                            ? cutout.getSafeInsetTop()
+                            : Math.max(cutout.getSafeInsetTop(), Math.max(cutout.getSafeInsetLeft(), cutout.getSafeInsetRight()));
+                    topSafe = Math.max(topSafe, cutoutInset);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                android.view.RoundedCorner tl = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT);
+                android.view.RoundedCorner tr = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_RIGHT);
+                int cornerRadius = Math.max(tl != null ? tl.getRadius() : 0, tr != null ? tr.getRadius() : 0);
+                if (!currentlyPortrait) {
+                    android.view.RoundedCorner bl = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
+                    android.view.RoundedCorner br = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_RIGHT);
+                    cornerRadius = Math.max(cornerRadius,
+                            Math.max(bl != null ? bl.getRadius() : 0, br != null ? br.getRadius() : 0));
+                }
+                topSafe = Math.max(topSafe, cornerRadius);
+            }
+        }
+        return Math.min(Math.max(0, topSafe), dpToPx(64));
+    }
+
+    private int[] extractLandscapeSideSafeInsetsPx(WindowInsets wi, boolean currentlyLandscape) {
+        int leftSafe = 0;
+        int rightSafe = 0;
+        if (wi != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets nav = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars());
+                if (currentlyLandscape) {
+                    leftSafe = Math.max(leftSafe, nav.left);
+                    rightSafe = Math.max(rightSafe, nav.right);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                android.view.DisplayCutout cutout = wi.getDisplayCutout();
+                if (cutout != null) {
+                    if (currentlyLandscape) {
+                        leftSafe = Math.max(leftSafe, cutout.getSafeInsetLeft());
+                        rightSafe = Math.max(rightSafe, cutout.getSafeInsetRight());
+                    } else {
+                        // Estimating before rotation: standard landscape puts top camera cutout on the left edge
+                        leftSafe = Math.max(leftSafe, cutout.getSafeInsetTop());
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                android.view.RoundedCorner tl = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT);
+                android.view.RoundedCorner bl = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
+                int leftCorner = Math.max(tl != null ? tl.getRadius() : 0, bl != null ? bl.getRadius() : 0);
+                if (!currentlyLandscape) {
+                    android.view.RoundedCorner tr = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_RIGHT);
+                    android.view.RoundedCorner br = wi.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_RIGHT);
+                    leftCorner = Math.max(leftCorner,
+                            Math.max(tr != null ? tr.getRadius() : 0, br != null ? br.getRadius() : 0));
+                }
+                leftSafe = Math.max(leftSafe, leftCorner);
+            }
+        } else if (!currentlyLandscape) {
+            leftSafe = Math.max(leftSafe, getStatusBarHeightDimenPx());
+        }
+        int cap = dpToPx(64);
+        return new int[] {
+                Math.min(Math.max(0, leftSafe), cap),
+                Math.min(Math.max(0, rightSafe), cap)
+        };
+    }
+
     private int[] estimatePortraitViewportSize() {
         try {
             int fullW = 0;
             int fullH = 0;
             int navBottom = 0;
+            int topSafe = getStatusBarHeightDimenPx();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 android.view.WindowMetrics wm = getWindowManager().getCurrentWindowMetrics();
                 Rect bounds = wm.getBounds();
+                boolean currentlyPortrait = bounds.height() >= bounds.width();
                 fullW = Math.min(bounds.width(), bounds.height());
                 fullH = Math.max(bounds.width(), bounds.height());
                 WindowInsets wi = wm.getWindowInsets();
                 if (wi != null) {
                     android.graphics.Insets nav = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars());
                     navBottom = nav.bottom > 0 ? nav.bottom : Math.max(nav.left, nav.right);
+                    topSafe = extractPortraitTopSafeInsetPx(wi, currentlyPortrait);
                 }
             } else {
                 android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
@@ -4694,11 +4783,51 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 }
             }
 
+            currentPortraitTopSafeInset = Math.max(0, topSafe);
             // 1dp top divider + 42dp portraitOfficeBarButtons + bottom system navigation safe area
-            int barPx = dpToPx(43) + Math.max(0, navBottom);
-            int availH = fullH - barPx;
+            int bottomBarPx = portraitBarUserVisible ? (dpToPx(43) + Math.max(0, navBottom)) : 0;
+            int availH = fullH - currentPortraitTopSafeInset - bottomBarPx;
             if (fullW > 0 && availH > 0) {
                 return new int[] { fullW, availH };
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private int[] estimateLandscapeViewportSize() {
+        try {
+            int fullW = 0;
+            int fullH = 0;
+            int leftSafe = 0;
+            int rightSafe = 0;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.view.WindowMetrics wm = getWindowManager().getCurrentWindowMetrics();
+                Rect bounds = wm.getBounds();
+                boolean currentlyLandscape = bounds.width() > bounds.height();
+                fullW = Math.max(bounds.width(), bounds.height());
+                fullH = Math.min(bounds.width(), bounds.height());
+                WindowInsets wi = wm.getWindowInsets();
+                int[] sideSafe = extractLandscapeSideSafeInsetsPx(wi, currentlyLandscape);
+                leftSafe = sideSafe[0];
+                rightSafe = sideSafe[1];
+            } else {
+                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                fullW = Math.max(dm.widthPixels, dm.heightPixels);
+                fullH = Math.min(dm.widthPixels, dm.heightPixels);
+                leftSafe = getStatusBarHeightDimenPx();
+            }
+
+            currentLandscapeLeftSafeInset = Math.max(0, leftSafe);
+            currentLandscapeRightSafeInset = Math.max(0, rightSafe);
+            // 1dp left divider + 48dp landscapeOfficeBarButtons + right nav/cutout spacer (zero top bar in landscape)
+            int rightBarPx = portraitBarUserVisible
+                    ? (dpToPx(49) + currentLandscapeRightSafeInset)
+                    : currentLandscapeRightSafeInset;
+            int availW = fullW - currentLandscapeLeftSafeInset - rightBarPx;
+            if (availW > 0 && fullH > 0) {
+                return new int[] { availW, fullH };
             }
         } catch (Throwable ignored) {}
         return null;
@@ -4709,13 +4838,10 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         if (ref != null && ref.getWidth() > 0 && ref.getHeight() > 0) {
             return ref.getHeight() > ref.getWidth();
         }
-        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+        return currentOrientation == Configuration.ORIENTATION_PORTRAIT;
     }
 
     private void initPortraitOfficeBar() {
-        if (portraitOfficeBar == null) {
-            return;
-        }
         View btnKeyboard = findViewById(R.id.btnPortraitKeyboard);
         View btnDesktop = findViewById(R.id.btnPortraitDesktop);
         View btnTaskView = findViewById(R.id.btnPortraitTaskView);
@@ -4740,21 +4866,100 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             btnLandscape.setOnClickListener(v -> switchToLandscapeMode());
         }
 
+        View btnLandKeyboard = findViewById(R.id.btnLandscapeKeyboard);
+        View btnLandDesktop = findViewById(R.id.btnLandscapeDesktop);
+        View btnLandTaskView = findViewById(R.id.btnLandscapeTaskView);
+        View btnLandPortrait = findViewById(R.id.btnLandscapePortrait);
+
+        if (btnLandKeyboard != null) {
+            btnLandKeyboard.setOnClickListener(v -> toggleKeyboard());
+        }
+        if (btnLandDesktop != null) {
+            btnLandDesktop.setOnClickListener(v -> sendKeys(new short[]{
+                    KeyboardTranslator.VK_LWIN,
+                    KeyboardTranslator.VK_D
+            }));
+        }
+        if (btnLandTaskView != null) {
+            btnLandTaskView.setOnClickListener(v -> sendKeys(new short[]{
+                    KeyboardTranslator.VK_LWIN,
+                    KeyboardTranslator.VK_TAB
+            }));
+        }
+        if (btnLandPortrait != null) {
+            btnLandPortrait.setOnClickListener(v -> switchToPortraitMode());
+        }
+
         updatePortraitOfficeBarVisibility();
     }
 
     private void updatePortraitOfficeBarVisibility() {
-        if (portraitOfficeBar == null) {
-            return;
-        }
         boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
-        boolean shouldShow = !onExternelDisplay && !inPip && portraitBarUserVisible && isPortraitViewport();
-        int targetVisibility = shouldShow ? View.VISIBLE : View.GONE;
-        boolean changed = portraitOfficeBar.getVisibility() != targetVisibility;
-        if (changed) {
-            portraitOfficeBar.setVisibility(targetVisibility);
+        boolean inPortrait = isPortraitViewport();
+        boolean changed = false;
+
+        // 1. Portrait-only top safe spacer (strictly GONE in landscape!)
+        if (portraitTopSafeSpacer != null) {
+            int targetTopH = (!onExternelDisplay && !inPip && inPortrait) ? Math.max(0, currentPortraitTopSafeInset) : 0;
+            int targetTopVis = targetTopH > 0 ? View.VISIBLE : View.GONE;
+            if (portraitTopSafeSpacer.getVisibility() != targetTopVis) {
+                portraitTopSafeSpacer.setVisibility(targetTopVis);
+                changed = true;
+            }
+            ViewGroup.LayoutParams lp = portraitTopSafeSpacer.getLayoutParams();
+            if (lp != null && lp.height != targetTopH) {
+                lp.height = targetTopH;
+                portraitTopSafeSpacer.setLayoutParams(lp);
+                changed = true;
+            }
+        }
+
+        // 2. Portrait-only bottom office toolbar
+        if (portraitOfficeBar != null) {
+            boolean shouldShowPortraitBar = !onExternelDisplay && !inPip && portraitBarUserVisible && inPortrait;
+            int targetVis = shouldShowPortraitBar ? View.VISIBLE : View.GONE;
+            if (portraitOfficeBar.getVisibility() != targetVis) {
+                portraitOfficeBar.setVisibility(targetVis);
+                changed = true;
+            }
         }
         updatePortraitNavSpacerHeight();
+
+        // 3. Landscape-only left safe spacer (camera cutout / left rounded corners)
+        if (landscapeLeftSafeSpacer != null) {
+            int targetLeftW = (!onExternelDisplay && !inPip && !inPortrait) ? Math.max(0, currentLandscapeLeftSafeInset) : 0;
+            int targetLeftVis = targetLeftW > 0 ? View.VISIBLE : View.GONE;
+            if (landscapeLeftSafeSpacer.getVisibility() != targetLeftVis) {
+                landscapeLeftSafeSpacer.setVisibility(targetLeftVis);
+                changed = true;
+            }
+            ViewGroup.LayoutParams lp = landscapeLeftSafeSpacer.getLayoutParams();
+            if (lp != null && lp.width != targetLeftW) {
+                lp.width = targetLeftW;
+                landscapeLeftSafeSpacer.setLayoutParams(lp);
+                changed = true;
+            }
+        }
+
+        // 4. Landscape-only right vertical office toolbar
+        if (landscapeOfficeBar != null) {
+            boolean shouldShowLandscapeBar = !onExternelDisplay && !inPip && portraitBarUserVisible && !inPortrait;
+            int targetVis = shouldShowLandscapeBar ? View.VISIBLE : View.GONE;
+            if (landscapeOfficeBar.getVisibility() != targetVis) {
+                landscapeOfficeBar.setVisibility(targetVis);
+                changed = true;
+            }
+        }
+        if (landscapeOfficeBarNavSpacer != null) {
+            int targetRightW = (!onExternelDisplay && !inPip && !inPortrait) ? Math.max(0, currentLandscapeRightSafeInset) : 0;
+            ViewGroup.LayoutParams lp = landscapeOfficeBarNavSpacer.getLayoutParams();
+            if (lp != null && lp.width != targetRightW) {
+                lp.width = targetRightW;
+                landscapeOfficeBarNavSpacer.setLayoutParams(lp);
+                changed = true;
+            }
+        }
+
         if (changed) {
             if (streamViewport != null) {
                 streamViewport.requestLayout();
@@ -4780,8 +4985,16 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public void togglePortraitOfficeBar() {
         portraitBarUserVisible = !portraitBarUserVisible;
         updatePortraitOfficeBarVisibility();
-        if (!isPortraitViewport()) {
-            Toast.makeText(this, R.string.portrait_bar_only_in_portrait, Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateSafeAreaInsetsFromRoot(WindowInsets rootInsets) {
+        boolean inPortrait = isPortraitViewport();
+        if (inPortrait) {
+            currentPortraitTopSafeInset = extractPortraitTopSafeInsetPx(rootInsets, true);
+        } else {
+            int[] sideSafe = extractLandscapeSideSafeInsetsPx(rootInsets, true);
+            currentLandscapeLeftSafeInset = sideSafe[0];
+            currentLandscapeRightSafeInset = sideSafe[1];
         }
     }
 
@@ -4796,14 +5009,20 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             Insets navInsets = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars());
             lastInsetsImeBottom = imeInsets.bottom;
             currentNavBarBottomInset = navInsets.bottom;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                WindowInsets platformInsets = insets.toWindowInsets();
+                if (platformInsets != null) {
+                    updateSafeAreaInsetsFromRoot(platformInsets);
+                }
+            }
             applyImeAndNavInsets(lastInsetsImeBottom, currentNavBarBottomInset);
             return ViewCompat.onApplyWindowInsets(v, insets);
         });
         ViewCompat.requestApplyInsets(gameRootLayout);
 
         imeGlobalLayoutListener = () -> {
-            updatePortraitOfficeBarVisibility();
             refreshImeAvoidanceFromCurrentState();
+            updatePortraitOfficeBarVisibility();
         };
         decorView.getViewTreeObserver().addOnGlobalLayoutListener(imeGlobalLayoutListener);
     }
@@ -4817,13 +5036,16 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         int insetsIme = lastInsetsImeBottom;
         int navBottom = currentNavBarBottomInset;
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             WindowInsets rootInsets = decorView.getRootWindowInsets();
             if (rootInsets != null) {
-                insetsIme = rootInsets.getInsets(WindowInsets.Type.ime()).bottom;
-                navBottom = rootInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
-                lastInsetsImeBottom = insetsIme;
-                currentNavBarBottomInset = navBottom;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    insetsIme = rootInsets.getInsets(WindowInsets.Type.ime()).bottom;
+                    navBottom = rootInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+                    lastInsetsImeBottom = insetsIme;
+                    currentNavBarBottomInset = navBottom;
+                }
+                updateSafeAreaInsetsFromRoot(rootInsets);
             }
         }
 
@@ -4877,7 +5099,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             );
         }
 
-        updatePortraitNavSpacerHeight();
+        updatePortraitOfficeBarVisibility();
 
         boolean useBottomAlignedImeCrop = currentImeBottom > 0 && isPortraitViewport();
         boolean gravityChanged = false;

@@ -8,14 +8,38 @@
     android:background="#000000"
     tools:context=".Game">
 
-    <!-- Dedicated remote desktop viewport: strictly above portrait toolbar and IME -->
-    <FrameLayout
-        android:id="@+id/streamViewport"
+    <!-- Portrait-only top safe-area spacer: clears top rounded corners and front camera cutout (always GONE in landscape) -->
+    <View
+        android:id="@+id/portraitTopSafeSpacer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="#000000"
+        android:visibility="gone" />
+
+    <!-- Middle row: optional landscape left safe spacer + dedicated remote viewport + landscape right vertical toolbar -->
+    <LinearLayout
+        android:id="@+id/streamMiddleRow"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:clipChildren="true"
-        android:clipToPadding="true">
+        android:orientation="horizontal">
+
+        <!-- Landscape-only left safe-area spacer for camera cutout / rounded corners -->
+        <View
+            android:id="@+id/landscapeLeftSafeSpacer"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            android:visibility="gone" />
+
+        <!-- Dedicated remote desktop viewport: strictly inside safe area and never covered by office toolbars -->
+        <FrameLayout
+            android:id="@+id/streamViewport"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clipChildren="true"
+            android:clipToPadding="true">
 
         <View
             android:id="@+id/backgroundTouchView"
@@ -115,7 +139,128 @@
             android:visibility="gone"
             android:elevation="9999dp" />
 
-    </FrameLayout>
+        </FrameLayout>
+
+        <!-- Landscape-only dedicated right-side vertical office toolbar (never overlays remote video) -->
+        <LinearLayout
+            android:id="@+id/landscapeOfficeBar"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:background="#141416"
+            android:clickable="true"
+            android:focusable="false"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2A2E" />
+
+            <LinearLayout
+                android:id="@+id/landscapeOfficeBarButtons"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:gravity="center_horizontal"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp">
+
+                <TextView
+                    android:id="@+id/btnLandscapeKeyboard"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/portrait_bar_keyboard"
+                    android:textColor="#F2F2F7"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:background="@drawable/bg_portrait_bar_button"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:focusableInTouchMode="false" />
+
+                <View
+                    android:layout_width="18dp"
+                    android:layout_height="1dp"
+                    android:background="#2A2A2E" />
+
+                <TextView
+                    android:id="@+id/btnLandscapeDesktop"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/portrait_bar_desktop"
+                    android:textColor="#F2F2F7"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:background="@drawable/bg_portrait_bar_button"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:focusableInTouchMode="false" />
+
+                <View
+                    android:layout_width="18dp"
+                    android:layout_height="1dp"
+                    android:background="#2A2A2E" />
+
+                <TextView
+                    android:id="@+id/btnLandscapeTaskView"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/portrait_bar_task_view"
+                    android:textColor="#F2F2F7"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:background="@drawable/bg_portrait_bar_button"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:focusableInTouchMode="false" />
+
+                <View
+                    android:layout_width="18dp"
+                    android:layout_height="1dp"
+                    android:background="#2A2A2E" />
+
+                <TextView
+                    android:id="@+id/btnLandscapePortrait"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/portrait_bar_portrait"
+                    android:textColor="#F2F2F7"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:includeFontPadding="false"
+                    android:background="@drawable/bg_portrait_bar_button"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:focusableInTouchMode="false" />
+
+            </LinearLayout>
+
+            <!-- Dynamic right safe-area spacer for system nav / camera cutout on right side -->
+            <View
+                android:id="@+id/landscapeOfficeBarNavSpacer"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:background="#141416" />
+
+        </LinearLayout>
+
+    </LinearLayout>
 
     <!-- Portrait-only dedicated bottom office toolbar (never overlays remote video) -->
     <LinearLayout
